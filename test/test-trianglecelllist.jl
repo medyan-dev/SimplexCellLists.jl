@@ -309,13 +309,14 @@ end
                     cell_ids = first.(seps)
                     # each triangle reported at most once
                     @test allunique(cell_ids)
-                    # exactly the triangles within the cutoff by dist_sqr
+                    # The cell list may be off by E, and dist_sqr by E/2, where E is
+                    # the largest error allowed by the comment in src/pointcelllist.jl.
+                    tol(id) = 1.5f0*(128*eps(Float32)*max(maximum(abs, q), maximum(p -> maximum(abs, p), tris[id])) + 2*floatmin(Float32)^(1/4))
+                    dist(id) = sqrt(dist_sqr(SA[q], tris[id]))
                     brute_ids = [Int64(i) for i in 1:n_tris if dist_sqr(SA[q], tris[i]) ≤ cutoff2]
-                    @test sort(cell_ids) == brute_ids
-                    # with the separation of dist_sqr_r_s_t, bit for bit
-                    @test all(seps) do (id, sep)
-                        sep === dist_sqr_r_s_t(SA[q], tris[id])[2]
-                    end
+                    # Any id in one set but not the other must be right on the cutoff boundary.
+                    @test all(id -> abs(dist(id) - cutoff) ≤ tol(id), symdiff(cell_ids, brute_ids))
+                    @test all(((id, sep),) -> abs(sqrt(sum(abs2, sep)) - dist(id)) ≤ tol(id), seps)
                 end
             end
         end
