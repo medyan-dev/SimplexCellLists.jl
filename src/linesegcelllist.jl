@@ -76,9 +76,12 @@ end
 function LineSegCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
     @argcheck all(≥(0), size)
     @argcheck grid_spacing > 0
+    @argcheck isfinite(grid_spacing)
     inv_half_grid_spacing = 2*inv(grid_spacing)
     @argcheck isfinite(inv_half_grid_spacing)
-    n = prod(size)
+    # Checked, as a wrapped around length would make the inbounds accesses
+    # of cells out of bounds.
+    n = Base.checked_mul(Base.checked_mul(size[1], size[2]), size[3])
     cells = Memory{CellLineSeg{T,F}}(undef, n)
     fill!(cells, CellLineSeg{T,F}())
     LineSegCellList{T,F}(cells, size, inv_half_grid_spacing)

@@ -62,6 +62,14 @@ end
 
     @testset "invalid and degenerate sizes" begin
         @test_throws ArgumentError LineSegCellList{Int64,Float32}((-1,4,4), 2.0f0)
+        for h in (0.0f0, -1.0f0, Inf32, NaN32)
+            @test_throws ArgumentError LineSegCellList{Int64,Float32}((4,4,4), h)
+        end
+        # the number of cells overflows Int, wrapping around to zero or to 16
+        @test_throws OverflowError LineSegCellList{Int64,Float32}((2^32,2^32,1), 2.0f0)
+        @test_throws OverflowError LineSegCellList{Int64,Float32}((2^62+4,2,2), 2.0f0)
+        # a very large grid spacing is allowed
+        @test LineSegCellList{Int64,Float32}((4,4,4), 1f20) isa LineSegCellList
         # A zero-size axis makes an empty grid: queries find nothing, adds throw.
         scl = LineSegCellList{Int64,Float32}((0,4,4), 2.0f0)
         count = map_nearby_line_segs(scl, SA[0.5f0, 0.5f0, 0.5f0], 1.0f0, 0) do entry, sep, out
