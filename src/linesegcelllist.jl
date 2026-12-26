@@ -195,7 +195,10 @@ end
     map_nearby_line_segs(f, scl::LineSegCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
 Call `f` for every line segment in `scl` whose closest point to `pos` is within `cutoff` distance.
-Each line segment is reported exactly once (deduplicated across cells).
+Each line segment is reported at most once, even if it is stored in many cells.
+
+If the distance from `pos` to a line segment is within rounding error of `cutoff`, the
+line segment may or may not be reported.
 
 # Arguments
 - `f(entry::CellLineSegEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called

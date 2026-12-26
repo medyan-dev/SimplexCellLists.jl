@@ -144,7 +144,10 @@ end
     map_nearby_triangles(f, tcl::TriangleCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
 Call `f` for every triangle in `tcl` whose closest point to `pos` is within `cutoff` distance.
-Each triangle is reported exactly once (deduplicated across cells).
+Each triangle is reported at most once, even if it is stored in many cells.
+
+If the distance from `pos` to a triangle is within rounding error of `cutoff`, the
+triangle may or may not be reported.
 
 # Arguments
 - `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called

@@ -1,3 +1,62 @@
+#=
+This comment describes what `PointCellList`, `LineSegCellList`, and
+`TriangleCellList` must do to be correct.
+
+Each list stores objects of one kind: points, line segments, or triangles.
+A list can be queried to get all objects that are nearby to a query point.
+`F` is the floating point type of the coordinates of the objects and query point.
+
+The rules below apply to each pair of a query point `pos` and an object in the list. They
+use these quantities, which are exact real numbers:
+
+- `d` is the distance from `pos` to the object. The object has the coordinates
+  that were passed to the add function. The list may store it in a different
+  form, and any rounding from that conversion counts as error.
+- `ℓ` is the largest absolute value of any coordinate of `pos` or the object.
+- `E = 128*eps(F)*ℓ + 2*floatmin(F)^(1/4)` is the largest error allowed. It is
+  twice the error allowed for `dist_sqr_r_s_t`.
+
+If the query does not stop early:
+
+1. If `d < cutoff - E`, `f` is called exactly once for the object.
+2. If `d > cutoff + E`, `f` is not called for the object.
+3. If `d` is within `E` of `cutoff`, `f` is called at most once for the object.
+
+If the query stops early, it makes the same calls in the same order as it
+would have without stopping, up to and including the call that returned
+`false`.
+
+Whenever `f` is called:
+
+4. The length of `sep` is within `E` of `d`.
+5. The point `pos + sep`, computed exactly, is within `E` of the object.
+
+Adding the same object twice stores two objects, even if the IDs are equal.
+The rules apply to each of them separately.
+
+`E` does not depend on the grid or on the other objects in the list.
+Therefore, rounding errors must not grow with the grid spacing or with the
+number of cells.
+
+The rules only have to hold within these limits:
+
+- Every coordinate of `pos` and the object is finite, with an absolute value
+  below `floatmax(F)^(1/4)/4`. This is the same limit as for `dist_sqr_r_s_t`.
+  The coordinates can be outside the grid.
+- The grid spacing is at least `floatmin(F)^(1/4)` and at most
+  `floatmax(F)^(1/4)/4`.
+- The number of cells along each axis is at least one and at most
+  `maxintfloat(F)`. The upper limit keeps the integer coordinates of the cell
+  faces exact when they are converted to `F`.
+
+The code does not check all of these limits. Outside of them, a query may break
+the rules above, but it must not access memory out of bounds.
+
+Callers must not rely on the order in which objects are found, on which
+objects are found when `d` is within `E` of `cutoff`, or on the results
+matching `dist_sqr` exactly.
+=#
+
 """
     CellPointEntry{T,F}
 
@@ -123,6 +182,9 @@ end
     map_nearby_points(f, pcl::PointCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
 Call `f` for every point in `pcl` within `cutoff` distance of `pos`.
+
+If the distance from `pos` to a point is within rounding error of `cutoff`, the
+point may or may not be reported.
 
 # Arguments
 - `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
