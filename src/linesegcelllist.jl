@@ -65,7 +65,7 @@ for this. Line segments far outside the grid accumulate in boundary cells, which
 can slow down queries near those boundaries.
 
 # Arguments
-- `size`: number of cells along each axis (x, y, z).
+- `size`: number of cells along each axis (x, y, z), at most `maxintfloat(F)`.
 - `grid_spacing::F`: side length of each cubic cell.
 """
 struct LineSegCellList{T,F}
@@ -75,6 +75,8 @@ struct LineSegCellList{T,F}
 end
 function LineSegCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
     @argcheck all(≥(0), size)
+    # The integer coordinates of the cell faces must be exact in F.
+    @argcheck all(≤(maxintfloat(F)), size)
     @argcheck grid_spacing > 0
     @argcheck isfinite(grid_spacing)
     inv_half_grid_spacing = 2*inv(grid_spacing)

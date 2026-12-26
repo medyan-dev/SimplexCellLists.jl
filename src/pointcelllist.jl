@@ -49,8 +49,9 @@ The rules only have to hold within these limits:
   `maxintfloat(F)`. The upper limit keeps the integer coordinates of the cell
   faces exact when they are converted to `F`.
 
-The code does not check all of these limits. Outside of them, a query may break
-the rules above, but it must not access memory out of bounds.
+The constructors throw if there are more than `maxintfloat(F)` cells along an
+axis, but not all of the other limits are checked. Outside of them, a query may
+break the rules above, but it must not access memory out of bounds.
 
 Callers must not rely on the order in which objects are found, on which
 objects are found when `d` is within `E` of `cutoff`, or on the results
@@ -112,7 +113,7 @@ Points far outside the grid accumulate in boundary cells, which can slow down
 queries near those boundaries.
 
 # Arguments
-- `size`: number of cells along each axis (x, y, z).
+- `size`: number of cells along each axis (x, y, z), at most `maxintfloat(F)`.
 - `grid_spacing::F`: side length of each cubic cell.
 """
 struct PointCellList{T,F}
@@ -122,6 +123,8 @@ struct PointCellList{T,F}
 end
 function PointCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
     @argcheck all(≥(0), size)
+    # The integer coordinates of the cell faces must be exact in F.
+    @argcheck all(≤(maxintfloat(F)), size)
     @argcheck grid_spacing > 0
     @argcheck isfinite(grid_spacing)
     inv_half_grid_spacing = 2*inv(grid_spacing)

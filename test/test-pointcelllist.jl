@@ -55,9 +55,14 @@ total_entries(pcl::PointCellList) = sum(pcl.cells[i].len for i in 1:prod(pcl.siz
         for h in (0.0f0, -1.0f0, Inf32, NaN32)
             @test_throws ArgumentError PointCellList{Int64,Float32}((4,4,4), h)
         end
-        # the number of cells overflows Int, wrapping around to zero or to 16
-        @test_throws OverflowError PointCellList{Int64,Float32}((2^32,2^32,1), 2.0f0)
-        @test_throws OverflowError PointCellList{Int64,Float32}((2^62+4,2,2), 2.0f0)
+        # at most maxintfloat cells along each axis
+        @test_throws ArgumentError PointCellList{Int64,Float32}((2^24+1,1,1), 2.0f0)
+        @test_throws ArgumentError PointCellList{Int64,Float32}((1,1,typemax(Int)), 2.0f0)
+        @test_throws ArgumentError PointCellList{Int64,Float64}((1,2^53+1,1), 2.0)
+        @test PointCellList{Int64,Float32}((2^24,0,1), 2.0f0) isa PointCellList
+        # the number of cells overflows Int, wrapping around to zero
+        @test_throws OverflowError PointCellList{Int64,Float32}((2^24,2^24,2^24), 2.0f0)
+        @test_throws OverflowError PointCellList{Int64,Float64}((2^32,2^32,1), 2.0)
         # a very large grid spacing is allowed
         @test PointCellList{Int64,Float32}((4,4,4), 1f20) isa PointCellList
         # A zero-size axis makes an empty grid: queries find nothing.
