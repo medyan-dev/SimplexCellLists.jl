@@ -290,6 +290,25 @@ total_entries(pcl::PointCellList) = sum(pcl.cells[i].len for i in 1:prod(pcl.siz
             @test seps == [p - q]
         end
 
+        @testset "grid spacing much larger than the coordinates" begin
+            # A cutoff just above the distance must find the point, even across
+            # a cell boundary: rounding must not scale with the grid spacing.
+            count_near(pcl, y, cutoff) = map_nearby_points((entry, sep, n) -> (n + 1, true), pcl, y, cutoff, 0)
+            for h in (1f0, 1f3, 1f6), d in (0.0031f0, 0.00754f0, 0.0177f0), a in 1:3, s in (-1, 1)
+                pcl = PointCellList{Int64,Float32}((2,2,2), h)
+                p = zero(SVector{3,Float32})
+                q = Base.setindex(p, s*d, a)
+                for (x, y) in ((p, q), (q, p))
+                    cell_points_clear!(pcl)
+                    cell_point_add!(pcl, x, Int64(1))
+                    cutoff = d*(1 + 8*eps(Float32))
+                    @test count_near(pcl, y, cutoff) == 1
+                    cutoff = d*(1 - 8*eps(Float32))
+                    @test count_near(pcl, y, cutoff) == 0
+                end
+            end
+        end
+
         @testset "brute force comparison" begin
             for trial in 1:10000
                 pcl = PointCellList{Int64,Float32}((10,10,10), 2.0f0)

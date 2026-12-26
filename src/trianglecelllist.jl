@@ -181,31 +181,31 @@ function map_nearby_triangles(
     # the range, and before, the last, which is a mask of `box_ends` bits.
     #
     # That point is no farther from `pos` than the triangle, so its cell
-    # passes the cube test. The test is padded so rounding in the scaling,
-    # the cube test, and the distance can't make it miss the cell, for
-    # positions within the grid. The distance error is within
-    # `64*eps(F)*ℓ`, see dist_sqr_r_s_t.
+    # passes the cube test, unless the distance to the triangle is within
+    # rounding of the cutoff.
     r_cells = cutoff * h2_inv
-    r_cells += 128 * eps(F) * (2 * r_cells + F(maximum(sz)))
     lo = round2grid(max.(pos_norm .- r_cells, -F.(sz)), sz)
     hi = round2grid(min.(pos_norm .+ r_cells, prevfloat.(F.(sz))), sz)
     r2_cells = r_cells * r_cells
     # The per-axis terms of the ball-to-cube distance test and the mask are
     # hoisted to their loop levels so the z and y contributions are not
     # recomputed for every cell.
+    # Distances are from the faces of the cube, which are exact integers, and
+    # not from its center, so that their rounding scales with the coordinates
+    # and not with the grid spacing. At most one of the two relu is not zero.
     for iz in lo[3]:hi[3]
         liz = iz*strides[3]
-        cell_center_z = 2*iz + 1 - sz[3]
-        dz2 = relu(abs(pos_norm[3] - cell_center_z) - one(F))^2
+        face_z = 2*iz - sz[3]
+        dz2 = (relu(F(face_z) - pos_norm[3]) + relu(pos_norm[3] - F(face_z + 2)))^2
         mz = _box_end_mask(iz, p[3], 3)
         for iy in lo[2]:hi[2]
             liy = iy*strides[2]
-            cell_center_y = 2*iy + 1 - sz[2]
-            dyz2 = dz2 + relu(abs(pos_norm[2] - cell_center_y) - one(F))^2
+            face_y = 2*iy - sz[2]
+            dyz2 = dz2 + (relu(F(face_y) - pos_norm[2]) + relu(pos_norm[2] - F(face_y + 2)))^2
             myz = mz | _box_end_mask(iy, p[2], 2)
             for ix in lo[1]:hi[1]
-                cell_center_x = 2*ix + 1 - sz[1]
-                dxyz2 = dyz2 + relu(abs(pos_norm[1] - cell_center_x) - one(F))^2
+                face_x = 2*ix - sz[1]
+                dxyz2 = dyz2 + (relu(F(face_x) - pos_norm[1]) + relu(pos_norm[1] - F(face_x + 2)))^2
                 dxyz2 ≤ r2_cells || continue
                 mask = myz | _box_end_mask(ix, p[1], 1)
                 li = ix + liy + liz

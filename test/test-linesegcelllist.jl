@@ -328,6 +328,46 @@ end
             @test seps ≈ [SA[0.0f0, -0.75f0, 0.0f0]]
         end
 
+        @testset "grid spacing much larger than the coordinates" begin
+            # A cutoff just above the distance must find the line segment, even
+            # across a cell boundary: rounding must not scale with the grid spacing.
+            count_near(scl, q, cutoff) = map_nearby_line_segs((entry, sep, n) -> (n + 1, true), scl, q, cutoff, 0)
+            for h in (1f0, 1f3, 1f6), d in (0.0031f0, 0.00754f0, 0.0177f0), a in 1:3, s in (-1, 1)
+                scl = LineSegCellList{Int64,Float32}((2,2,2), h)
+                # along a cell boundary, with the closest point in its middle
+                dir = Base.setindex(zero(SVector{3,Float32}), d, mod1(a + 1, 3))
+                cell_line_seg_add!(scl, -dir, dir, Int64(1))
+                q = Base.setindex(zero(SVector{3,Float32}), s*d, a)
+                @test count_near(scl, q, d*(1 + 8*eps(Float32))) == 1
+                @test count_near(scl, q, d*(1 - 8*eps(Float32))) == 0
+            end
+        end
+
+        @testset "crossing thousands of cells" begin
+            # The error in where the line segment crosses cells must not grow
+            # with the number of cells, or its end is stored in the wrong cell
+            # and a query just past the end misses it.
+            count_near(scl, q, cutoff) = map_nearby_line_segs((entry, sep, n) -> (n + 1, true), scl, q, cutoff, 0)
+            on_axis(x, a) = Base.setindex(zero(SVector{3,Float32}), x, a)
+            n_cells = 10000
+            for a in 1:3
+                sz = Base.setindex(SVector(1, 1, 1), n_cells, a)
+                for h in (1.1f0, 1.3f0, 1.7f0, 1.8686943f0), s in (-1, 1)
+                    scl = LineSegCellList{Int64,Float32}(sz, h)
+                    half = n_cells*h/2
+                    x0 = -s*0.999f0*half
+                    for x1 in s .* half .* (0.91f0, 0.95f0, 0.98f0), gap in (0.1f0, 0.5f0, 1.0f0)
+                        cell_line_segs_clear!(scl)
+                        cell_line_seg_add!(scl, on_axis(x0, a), on_axis(x1, a), Int64(1))
+                        xq = x1 + s*gap
+                        d = abs(Float64(xq) - Float64(x1))
+                        tol = 128*eps(Float32)*max(abs(x0), abs(xq))
+                        @test count_near(scl, on_axis(xq, a), Float32(d + 1.01*tol)) == 1
+                    end
+                end
+            end
+        end
+
         @testset "brute force comparison" begin
             for trial in 1:5000
                 scl = LineSegCellList{Int64,Float32}((10,10,10), 2.0f0)

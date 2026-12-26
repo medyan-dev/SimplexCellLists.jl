@@ -245,6 +245,21 @@ end
             @test nearby_tri_ids(tcl, SA[0.0, 0.0, 1.0], 0.4) == Int32[]
         end
 
+        @testset "grid spacing much larger than the coordinates" begin
+            # A cutoff just above the distance must find the triangle, even
+            # across a cell boundary: rounding must not scale with the grid spacing.
+            for h in (1f0, 1f3, 1f6), d in (0.0031f0, 0.00754f0, 0.0177f0), a in 1:3, s in (-1, 1)
+                tcl = TriangleCellList{Int64,Float32}((2,2,2), h)
+                # in the plane of a cell boundary, with the closest point inside
+                u = Base.setindex(zero(SVector{3,Float32}), d, mod1(a + 1, 3))
+                v = Base.setindex(zero(SVector{3,Float32}), d, mod1(a + 2, 3))
+                cell_triangle_add!(tcl, -u - v, 2*u, 2*v, Int64(1))
+                q = Base.setindex(zero(SVector{3,Float32}), s*d, a)
+                @test count_nearby_tris(tcl, q, d*(1 + 16*eps(Float32))) == 1
+                @test count_nearby_tris(tcl, q, d*(1 - 16*eps(Float32))) == 0
+            end
+        end
+
         @testset "brute force comparison" begin
             rng = Xoshiro(1234)
             for trial in 1:300

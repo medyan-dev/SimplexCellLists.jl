@@ -138,14 +138,17 @@ function cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SV
     i = round2grid(clamp.(q0, -F.(sz), prevfloat.(F.(sz))), sz)
     step_signbit = signbit.(d)
     step = ifelse.(step_signbit, -1, +1)
-    # tDelta: how much t to cross one cell (2 doubled units).
-    tDelta = 2 .* inv.(abs.(d_hat * h2_inv)) # h = |d̂ᵢ| * tΔᵢ, tΔᵢ = h/|d̂ᵢ|, tΔᵢ = 2/(|d̂ᵢ*2*inv(h)|)
+    # How much t to move one doubled unit, half a cell, along each axis.
+    t_per_unit = inv.(abs.(d_hat * h2_inv))
     # tMax: t at which the next cell boundary is crossed per axis. Boundary
     # cells own everything outside the grid (matching the clamping above), so
     # an axis already at the wall in its step direction never crosses again.
+    # Always computed from the distance to q0, and not by adding up steps, so
+    # that the error doesn't grow with the number of cells crossed. It never
+    # decreases from one boundary to the next, as rounding is monotone.
     at_wall = ifelse.(step_signbit, i .== 0, i .== sz .- 1)
     next_boundary = 2 .* (i .+ .!step_signbit) .- sz
-    tMax_raw = abs.(next_boundary .- q0) .* tDelta .* F(0.5)
+    tMax_raw = abs.(next_boundary .- q0) .* t_per_unit
     # Replace NaN with Inf (from 0*Inf when the segment is parallel to an axis
     # exactly at a cell boundary)
     tMax_1, tMax_2, tMax_3 = ifelse.(at_wall .| isnan.(tMax_raw), F(Inf), tMax_raw)
@@ -167,15 +170,18 @@ function cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SV
         if tMax_1 ≤ tMax_2 && tMax_1 ≤ tMax_3
             X += step[1]
             li += step[1] * strides[1]
-            tMax_1 = ifelse(ifelse(step_signbit[1], X == 0, X == sz[1]-1), F(Inf), tMax_1 + tDelta[1])
+            next_x = 2*(X + !step_signbit[1]) - sz[1]
+            tMax_1 = ifelse(ifelse(step_signbit[1], X == 0, X == sz[1]-1), F(Inf), abs(next_x - q0[1]) * t_per_unit[1])
         elseif tMax_2 ≤ tMax_3
             Y += step[2]
             li += step[2] * strides[2]
-            tMax_2 = ifelse(ifelse(step_signbit[2], Y == 0, Y == sz[2]-1), F(Inf), tMax_2 + tDelta[2])
+            next_y = 2*(Y + !step_signbit[2]) - sz[2]
+            tMax_2 = ifelse(ifelse(step_signbit[2], Y == 0, Y == sz[2]-1), F(Inf), abs(next_y - q0[2]) * t_per_unit[2])
         else
             Z += step[3]
             li += step[3] * strides[3]
-            tMax_3 = ifelse(ifelse(step_signbit[3], Z == 0, Z == sz[3]-1), F(Inf), tMax_3 + tDelta[3])
+            next_z = 2*(Z + !step_signbit[3]) - sz[3]
+            tMax_3 = ifelse(ifelse(step_signbit[3], Z == 0, Z == sz[3]-1), F(Inf), abs(next_z - q0[3]) * t_per_unit[3])
         end
     end
     nothing
@@ -223,17 +229,20 @@ function map_nearby_line_segs(
     # The per-axis terms of the ball-to-cube distance test are hoisted to
     # their loop levels so the z and y contributions are not recomputed for
     # every cell.
+    # Distances are from the faces of the cube, which are exact integers, and
+    # not from its center, so that their rounding scales with the coordinates
+    # and not with the grid spacing. At most one of the two relu is not zero.
     for iz in lo[3]:hi[3]
         liz = iz*strides[3]
-        cell_center_z = 2*iz + 1 - sz[3]
-        dz2 = relu(abs(pos_norm[3] - cell_center_z) - one(F))^2
+        face_z = 2*iz - sz[3]
+        dz2 = (relu(F(face_z) - pos_norm[3]) + relu(pos_norm[3] - F(face_z + 2)))^2
         for iy in lo[2]:hi[2]
             liy = iy*strides[2]
-            cell_center_y = 2*iy + 1 - sz[2]
-            dyz2 = dz2 + relu(abs(pos_norm[2] - cell_center_y) - one(F))^2
+            face_y = 2*iy - sz[2]
+            dyz2 = dz2 + (relu(F(face_y) - pos_norm[2]) + relu(pos_norm[2] - F(face_y + 2)))^2
             for ix in lo[1]:hi[1]
-                cell_center_x = 2*ix + 1 - sz[1]
-                dxyz2 = dyz2 + relu(abs(pos_norm[1] - cell_center_x) - one(F))^2
+                face_x = 2*ix - sz[1]
+                dxyz2 = dyz2 + (relu(F(face_x) - pos_norm[1]) + relu(pos_norm[1] - F(face_x + 2)))^2
                 dxyz2 ≤ r2_cells || continue
                 li = ix + liy + liz
                 # li is inbounds because lo and hi are clamped to the grid,

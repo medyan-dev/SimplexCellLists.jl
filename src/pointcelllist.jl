@@ -157,17 +157,20 @@ function map_nearby_points(
     # The per-axis terms of the ball-to-cube distance test are hoisted to
     # their loop levels so the z and y contributions are not recomputed for
     # every cell.
+    # Distances are from the faces of the cube, which are exact integers, and
+    # not from its center, so that their rounding scales with the coordinates
+    # and not with the grid spacing. At most one of the two relu is not zero.
     for iz in lo[3]:hi[3]
         liz = iz*strides[3]
-        cell_center_z = 2*iz + 1 - sz[3]
-        dz2 = relu(abs(pos_norm[3] - cell_center_z) - one(F))^2
+        face_z = 2*iz - sz[3]
+        dz2 = (relu(F(face_z) - pos_norm[3]) + relu(pos_norm[3] - F(face_z + 2)))^2
         for iy in lo[2]:hi[2]
             liy = iy*strides[2]
-            cell_center_y = 2*iy + 1 - sz[2]
-            dyz2 = dz2 + relu(abs(pos_norm[2] - cell_center_y) - one(F))^2
+            face_y = 2*iy - sz[2]
+            dyz2 = dz2 + (relu(F(face_y) - pos_norm[2]) + relu(pos_norm[2] - F(face_y + 2)))^2
             for ix in lo[1]:hi[1]
-                cell_center_x = 2*ix + 1 - sz[1]
-                dxyz2 = dyz2 + relu(abs(pos_norm[1] - cell_center_x) - one(F))^2
+                face_x = 2*ix - sz[1]
+                dxyz2 = dyz2 + (relu(F(face_x) - pos_norm[1]) + relu(pos_norm[1] - F(face_x + 2)))^2
                 dxyz2 ≤ r2_cells || continue
                 li = ix + liy + liz
                 # li is inbounds because lo and hi are clamped to the grid,
