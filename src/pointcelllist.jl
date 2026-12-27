@@ -1,62 +1,41 @@
-#=
-This comment describes what `PointCellList`, `LineSegCellList`, and
-`TriangleCellList` must do to be correct.
+const MAP_NEARBY_ACCURACY_DOC = """
+# Accuracy
 
-Each list stores objects of one kind: points, line segments, or triangles.
-A list can be queried to get all objects that are nearby to a query point.
-`F` is the floating point type of the coordinates of the objects and query point.
+Because of rounding, `f` may be called for an object slightly farther than
+`cutoff`, or not called for one slightly nearer. Here an object is one stored
+point, line segment, or triangle, with the coordinates it was added with.
 
-The rules below apply to each pair of a query point `pos` and an object in the list. They
-use these quantities, which are exact real numbers:
+For each object, let
 
-- `d` is the distance from `pos` to the object. The object has the coordinates
-  that were passed to the add function. The list may store it in a different
-  form, and any rounding from that conversion counts as error.
-- `ℓ` is the largest absolute value of any coordinate of `pos` or the object.
-- `E = 128*eps(F)*ℓ + 2*floatmin(F)^(1/4)` is the largest error allowed. It is
-  twice the error allowed for `dist_sqr_r_s_t`.
+- `d` be the exact distance from `pos` to the object,
+- `ℓ` be the largest absolute coordinate of `pos` and the object, and
+- `E = 64*eps(F)*ℓ + floatmin(F)^(1/4)` be the error bound.
 
-If the query does not stop early:
+If the query does not stop early, `f` is called for the object
 
-1. If `d < cutoff - E`, `f` is called exactly once for the object.
-2. If `d > cutoff + E`, `f` is not called for the object.
-3. If `d` is within `E` of `cutoff`, `f` is called at most once for the object.
+- exactly once if `d < cutoff - E`,
+- at most once if `abs(d - cutoff) ≤ E`, and
+- never if `d > cutoff + E`.
 
-If the query stops early, it makes the same calls in the same order as it
-would have without stopping, up to and including the call that returned
-`false`.
+Whenever `f` is called, the length of `sep` is within `E` of `d`, and the
+point `pos + sep`, computed exactly, is within `E` of the object.
 
-Whenever `f` is called:
+Neither `sep` nor which objects
+near `cutoff` are found has to match [`dist_sqr`](@ref) exactly.
 
-4. The length of `sep` is within `E` of `d`.
-5. The point `pos + sep`, computed exactly, is within `E` of the object.
+These guarantees hold only within the following limits:
 
-Adding the same object twice stores two objects, even if the IDs are equal.
-The rules apply to each of them separately.
+- The coordinates of `pos` and the object are finite, with absolute values
+  below `floatmax(F)^(1/4)/4` (about 1e9 for `Float32` and 3e76 for `Float64`).
+  They may be outside the grid.
+- The grid spacing `h` of the list satisfies
+  `floatmin(F)^(1/4) ≤ h ≤ floatmax(F)^(1/4)/4`.
+- Each axis of the grid has at least 1 and at most `maxintfloat(F)` cells.
 
-`E` does not depend on the grid or on the other objects in the list.
-Therefore, rounding errors must not grow with the grid spacing or with the
-number of cells.
-
-The rules only have to hold within these limits:
-
-- Every coordinate of `pos` and the object is finite, with an absolute value
-  below `floatmax(F)^(1/4)/4`. This is the same limit as for `dist_sqr_r_s_t`.
-  The coordinates can be outside the grid.
-- The grid spacing is at least `floatmin(F)^(1/4)` and at most
-  `floatmax(F)^(1/4)/4`.
-- The number of cells along each axis is at least one and at most
-  `maxintfloat(F)`. The upper limit keeps the integer coordinates of the cell
-  faces exact when they are converted to `F`.
-
-The constructors throw if there are more than `maxintfloat(F)` cells along an
-axis, but not all of the other limits are checked. Outside of them, a query may
-break the rules above, but it must not access memory out of bounds.
-
-Callers must not rely on the order in which objects are found, on which
-objects are found when `d` is within `E` of `cutoff`, or on the results
-matching `dist_sqr` exactly.
-=#
+The constructor throws if an axis has more than `maxintfloat(F)` cells, but
+it does not check all of the other limits. Outside the limits, a query may
+throw or give wrong results, but it never accesses memory out of bounds.
+"""
 
 """
     CellPointEntry{T,F}
@@ -159,7 +138,9 @@ the nearest boundary cell.
 # Arguments
 - `pcl`: the point cell list to insert into.
 - `pos`: point position.
-- `id`: ID for this point.
+- `id`: ID for this point. IDs need not be unique: each call adds a new point,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored point.
 """
 function cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = pcl.inv_half_grid_spacing
@@ -184,19 +165,20 @@ end
 """
     map_nearby_points(f, pcl::PointCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
-Call `f` for every point in `pcl` within `cutoff` distance of `pos`.
-
-If the distance from `pos` to a point is within rounding error of `cutoff`, the
-point may or may not be reported.
+Call `f` for every point in `pcl` within `cutoff` distance of `pos`, subject to
+the rounding error described under Accuracy below.
 
 # Arguments
-- `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
-  for each nearby point. `sep` is the separation vector from `pos` to the point (`entry.pos - pos`).
+- `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
+  called for each nearby point, in an unspecified order that depends only on `pcl`, `pos`,
+  and `cutoff`. `sep` is the separation vector from `pos` to the point (`entry.pos - pos`).
   Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
 - `pcl`: the point cell list to query.
 - `pos`: query point.
 - `cutoff`: maximum distance. If zero, returns `out` immediately.
 - `out`: initial accumulator value, threaded through `f` and returned.
+
+$MAP_NEARBY_ACCURACY_DOC
 """
 function map_nearby_points(
         f,

@@ -98,7 +98,9 @@ Throws an `ArgumentError` if a coordinate is NaN or Inf.
 # Arguments
 - `tcl`: the triangle cell list to insert into.
 - `p0`, `p1`, `p2`: triangle vertices.
-- `id`: ID for this triangle.
+- `id`: ID for this triangle. IDs need not be unique: each call adds a new triangle,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored triangle.
 """
 function cell_triangle_add!(
         tcl::TriangleCellList{T,F},
@@ -145,21 +147,21 @@ end
 """
     map_nearby_triangles(f, tcl::TriangleCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
-Call `f` for every triangle in `tcl` whose closest point to `pos` is within `cutoff` distance.
+Call `f` for every triangle in `tcl` whose closest point to `pos` is within
+`cutoff` distance, subject to the rounding error described under Accuracy below.
 Each triangle is reported at most once, even if it is stored in many cells.
 
-If the distance from `pos` to a triangle is within rounding error of `cutoff`, the
-triangle may or may not be reported.
-
 # Arguments
-- `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
-  for each nearby triangle. `sep` is the separation vector from `pos` to the closest point on the
-  triangle.
-  Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
+- `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
+  called for each nearby triangle, in an unspecified order that depends only on `tcl`,
+  `pos`, and `cutoff`. `sep` is the separation vector from `pos` to the closest point on the
+  triangle. Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
 - `tcl`: the triangle cell list to query.
 - `pos`: query point.
 - `cutoff`: maximum distance. If zero, returns `out` immediately.
 - `out`: initial accumulator value, threaded through `f` and returned.
+
+$MAP_NEARBY_ACCURACY_DOC
 """
 function map_nearby_triangles(
         f,

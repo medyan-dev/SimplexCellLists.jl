@@ -122,7 +122,9 @@ coordinate is NaN or Inf, or if the squared length overflows `F`.
 - `scl`: the line segment cell list to insert into.
 - `p0`: line segment start point.
 - `p1`: line segment end point.
-- `id`: ID for this line segment.
+- `id`: ID for this line segment. IDs need not be unique: each call adds a new line segment,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored line segment.
 """
 function cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = scl.inv_half_grid_spacing
@@ -196,21 +198,21 @@ end
 """
     map_nearby_line_segs(f, scl::LineSegCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
-Call `f` for every line segment in `scl` whose closest point to `pos` is within `cutoff` distance.
+Call `f` for every line segment in `scl` whose closest point to `pos` is within
+`cutoff` distance, subject to the rounding error described under Accuracy below.
 Each line segment is reported at most once, even if it is stored in many cells.
 
-If the distance from `pos` to a line segment is within rounding error of `cutoff`, the
-line segment may or may not be reported.
-
 # Arguments
-- `f(entry::CellLineSegEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
-  for each nearby line segment. `sep` is the separation vector from `pos` to the closest point on the
-  line segment.
-  Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
+- `f(entry::CellLineSegEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
+  called for each nearby line segment, in an unspecified order that depends only on `scl`,
+  `pos`, and `cutoff`. `sep` is the separation vector from `pos` to the closest point on the
+  line segment. Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
 - `scl`: the line segment cell list to query.
 - `pos`: query point.
 - `cutoff`: maximum distance. If zero, returns `out` immediately.
 - `out`: initial accumulator value, threaded through `f` and returned.
+
+$MAP_NEARBY_ACCURACY_DOC
 """
 function map_nearby_line_segs(
         f,
