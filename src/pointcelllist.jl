@@ -1,3 +1,42 @@
+const MAP_NEARBY_ACCURACY_DOC = """
+# Accuracy
+
+Because of rounding, `f` may be called for an object slightly farther than
+`cutoff`, or not called for one slightly nearer. Here an object is one stored
+point, line segment, or triangle, with the coordinates it was added with.
+
+For each object, let
+
+- `d` be the exact distance from `pos` to the object,
+- `ℓ` be the largest absolute coordinate of `pos` and the object, and
+- `E = 64*eps(F)*ℓ + floatmin(F)^(1/4)` be the error bound.
+
+If the query does not stop early, `f` is called for the object
+
+- exactly once if `d < cutoff - E`,
+- at most once if `abs(d - cutoff) ≤ E`, and
+- never if `d > cutoff + E`.
+
+Whenever `f` is called, the length of `sep` is within `E` of `d`, and the
+point `pos + sep`, computed exactly, is within `E` of the object.
+
+Neither `sep` nor which objects
+near `cutoff` are found has to match [`dist_sqr`](@ref) exactly.
+
+These guarantees hold only within the following limits:
+
+- The coordinates of `pos` and the object are finite, with absolute values
+  below `floatmax(F)^(1/4)/4` (about 1e9 for `Float32` and 3e76 for `Float64`).
+  They may be outside the grid.
+- The grid spacing `h` of the list satisfies
+  `floatmin(F)^(1/4) ≤ h ≤ floatmax(F)^(1/4)/4`.
+- Each axis of the grid has at least 1 and at most `maxintfloat(F)` cells.
+
+The constructor throws if an axis has more than `maxintfloat(F)` cells, but
+it does not check all of the other limits. Outside the limits, a query may
+throw or give wrong results, but it never accesses memory out of bounds.
+"""
+
 """
     CellPointEntry{T,F}
 
@@ -53,7 +92,7 @@ Points far outside the grid accumulate in boundary cells, which can slow down
 queries near those boundaries.
 
 # Arguments
-- `size`: number of cells along each axis (x, y, z).
+- `size`: number of cells along each axis (x, y, z), at most `maxintfloat(F)`.
 - `grid_spacing::F`: side length of each cubic cell.
 """
 struct PointCellList{T,F}
@@ -63,10 +102,15 @@ struct PointCellList{T,F}
 end
 function PointCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
     @argcheck all(≥(0), size)
+    # The integer coordinates of the cell faces must be exact in F.
+    @argcheck all(≤(maxintfloat(F)), size)
     @argcheck grid_spacing > 0
+    @argcheck isfinite(grid_spacing)
     inv_half_grid_spacing = 2*inv(grid_spacing)
     @argcheck isfinite(inv_half_grid_spacing)
-    n = prod(size)
+    # Checked, as a wrapped around length would make the inbounds accesses
+    # of cells out of bounds.
+    n = Base.checked_mul(Base.checked_mul(size[1], size[2]), size[3])
     cells = Memory{CellPoint{T,F}}(undef, n)
     fill!(cells, CellPoint{T,F}())
     PointCellList{T,F}(cells, size, inv_half_grid_spacing)
@@ -94,7 +138,9 @@ the nearest boundary cell.
 # Arguments
 - `pcl`: the point cell list to insert into.
 - `pos`: point position.
-- `id`: ID for this point.
+- `id`: ID for this point. IDs need not be unique: each call adds a new point,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored point.
 """
 function cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = pcl.inv_half_grid_spacing
@@ -119,16 +165,20 @@ end
 """
     map_nearby_points(f, pcl::PointCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
-Call `f` for every point in `pcl` within `cutoff` distance of `pos`.
+Call `f` for every point in `pcl` within `cutoff` distance of `pos`, subject to
+the rounding error described under Accuracy below.
 
 # Arguments
-- `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
-  for each nearby point. `sep` is the separation vector from `pos` to the point (`entry.pos - pos`).
+- `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
+  called for each nearby point, in an unspecified order that depends only on `pcl`, `pos`,
+  and `cutoff`. `sep` is the separation vector from `pos` to the point (`entry.pos - pos`).
   Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
 - `pcl`: the point cell list to query.
 - `pos`: query point.
 - `cutoff`: maximum distance. If zero, returns `out` immediately.
 - `out`: initial accumulator value, threaded through `f` and returned.
+
+$MAP_NEARBY_ACCURACY_DOC
 """
 function map_nearby_points(
         f,
@@ -157,17 +207,20 @@ function map_nearby_points(
     # The per-axis terms of the ball-to-cube distance test are hoisted to
     # their loop levels so the z and y contributions are not recomputed for
     # every cell.
+    # Distances are from the faces of the cube, which are exact integers, and
+    # not from its center, so that their rounding scales with the coordinates
+    # and not with the grid spacing. At most one of the two relu is not zero.
     for iz in lo[3]:hi[3]
         liz = iz*strides[3]
-        cell_center_z = 2*iz + 1 - sz[3]
-        dz2 = relu(abs(pos_norm[3] - cell_center_z) - one(F))^2
+        face_z = 2*iz - sz[3]
+        dz2 = (relu(F(face_z) - pos_norm[3]) + relu(pos_norm[3] - F(face_z + 2)))^2
         for iy in lo[2]:hi[2]
             liy = iy*strides[2]
-            cell_center_y = 2*iy + 1 - sz[2]
-            dyz2 = dz2 + relu(abs(pos_norm[2] - cell_center_y) - one(F))^2
+            face_y = 2*iy - sz[2]
+            dyz2 = dz2 + (relu(F(face_y) - pos_norm[2]) + relu(pos_norm[2] - F(face_y + 2)))^2
             for ix in lo[1]:hi[1]
-                cell_center_x = 2*ix + 1 - sz[1]
-                dxyz2 = dyz2 + relu(abs(pos_norm[1] - cell_center_x) - one(F))^2
+                face_x = 2*ix - sz[1]
+                dxyz2 = dyz2 + (relu(F(face_x) - pos_norm[1]) + relu(pos_norm[1] - F(face_x + 2)))^2
                 dxyz2 ≤ r2_cells || continue
                 li = ix + liy + liz
                 # li is inbounds because lo and hi are clamped to the grid,

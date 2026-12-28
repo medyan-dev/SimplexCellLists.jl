@@ -10,6 +10,8 @@ include("test-linesegcelllist.jl")
 
 include("test-trianglecelllist.jl")
 
+include("test-celllist-contract.jl")
+
 include("test-force-energy.jl")
 
 include("test-neighbor-lists.jl")

@@ -39,7 +39,7 @@ for this. Triangles far outside the grid accumulate in boundary cells, which
 can slow down queries near those boundaries.
 
 # Arguments
-- `size`: number of cells along each axis (x, y, z).
+- `size`: number of cells along each axis (x, y, z), at most `maxintfloat(F)`.
 - `grid_spacing::F`: side length of each cubic cell.
 """
 struct TriangleCellList{T,F}
@@ -49,10 +49,15 @@ struct TriangleCellList{T,F}
 end
 function TriangleCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
     @argcheck all(≥(0), size)
+    # The integer coordinates of the cell faces must be exact in F.
+    @argcheck all(≤(maxintfloat(F)), size)
     @argcheck grid_spacing > 0
+    @argcheck isfinite(grid_spacing)
     inv_half_grid_spacing = 2*inv(grid_spacing)
     @argcheck isfinite(inv_half_grid_spacing)
-    n = prod(size)
+    # Checked, as a wrapped around length would make the inbounds accesses
+    # of cells out of bounds.
+    n = Base.checked_mul(Base.checked_mul(size[1], size[2]), size[3])
     cells = Memory{CellTriangle{T,F}}(undef, n)
     fill!(cells, CellTriangle{T,F}())
     TriangleCellList{T,F}(cells, size, inv_half_grid_spacing)
@@ -93,7 +98,9 @@ Throws an `ArgumentError` if a coordinate is NaN or Inf.
 # Arguments
 - `tcl`: the triangle cell list to insert into.
 - `p0`, `p1`, `p2`: triangle vertices.
-- `id`: ID for this triangle.
+- `id`: ID for this triangle. IDs need not be unique: each call adds a new triangle,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored triangle.
 """
 function cell_triangle_add!(
         tcl::TriangleCellList{T,F},
@@ -140,18 +147,21 @@ end
 """
     map_nearby_triangles(f, tcl::TriangleCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
 
-Call `f` for every triangle in `tcl` whose closest point to `pos` is within `cutoff` distance.
-Each triangle is reported exactly once (deduplicated across cells).
+Call `f` for every triangle in `tcl` whose closest point to `pos` is within
+`cutoff` distance, subject to the rounding error described under Accuracy below.
+Each triangle is reported at most once, even if it is stored in many cells.
 
 # Arguments
-- `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called
-  for each nearby triangle. `sep` is the separation vector from `pos` to the closest point on the
-  triangle.
-  Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
+- `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
+  called for each nearby triangle, in an unspecified order that depends only on `tcl`,
+  `pos`, and `cutoff`. `sep` is the separation vector from `pos` to the closest point on the
+  triangle. Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
 - `tcl`: the triangle cell list to query.
 - `pos`: query point.
 - `cutoff`: maximum distance. If zero, returns `out` immediately.
 - `out`: initial accumulator value, threaded through `f` and returned.
+
+$MAP_NEARBY_ACCURACY_DOC
 """
 function map_nearby_triangles(
         f,
@@ -181,31 +191,31 @@ function map_nearby_triangles(
     # the range, and before, the last, which is a mask of `box_ends` bits.
     #
     # That point is no farther from `pos` than the triangle, so its cell
-    # passes the cube test. The test is padded so rounding in the scaling,
-    # the cube test, and the distance can't make it miss the cell, for
-    # positions within the grid. The distance error is within
-    # `64*eps(F)*ℓ`, see dist_sqr_r_s_t.
+    # passes the cube test, unless the distance to the triangle is within
+    # rounding of the cutoff.
     r_cells = cutoff * h2_inv
-    r_cells += 128 * eps(F) * (2 * r_cells + F(maximum(sz)))
     lo = round2grid(max.(pos_norm .- r_cells, -F.(sz)), sz)
     hi = round2grid(min.(pos_norm .+ r_cells, prevfloat.(F.(sz))), sz)
     r2_cells = r_cells * r_cells
     # The per-axis terms of the ball-to-cube distance test and the mask are
     # hoisted to their loop levels so the z and y contributions are not
     # recomputed for every cell.
+    # Distances are from the faces of the cube, which are exact integers, and
+    # not from its center, so that their rounding scales with the coordinates
+    # and not with the grid spacing. At most one of the two relu is not zero.
     for iz in lo[3]:hi[3]
         liz = iz*strides[3]
-        cell_center_z = 2*iz + 1 - sz[3]
-        dz2 = relu(abs(pos_norm[3] - cell_center_z) - one(F))^2
+        face_z = 2*iz - sz[3]
+        dz2 = (relu(F(face_z) - pos_norm[3]) + relu(pos_norm[3] - F(face_z + 2)))^2
         mz = _box_end_mask(iz, p[3], 3)
         for iy in lo[2]:hi[2]
             liy = iy*strides[2]
-            cell_center_y = 2*iy + 1 - sz[2]
-            dyz2 = dz2 + relu(abs(pos_norm[2] - cell_center_y) - one(F))^2
+            face_y = 2*iy - sz[2]
+            dyz2 = dz2 + (relu(F(face_y) - pos_norm[2]) + relu(pos_norm[2] - F(face_y + 2)))^2
             myz = mz | _box_end_mask(iy, p[2], 2)
             for ix in lo[1]:hi[1]
-                cell_center_x = 2*ix + 1 - sz[1]
-                dxyz2 = dyz2 + relu(abs(pos_norm[1] - cell_center_x) - one(F))^2
+                face_x = 2*ix - sz[1]
+                dxyz2 = dyz2 + (relu(F(face_x) - pos_norm[1]) + relu(pos_norm[1] - F(face_x + 2)))^2
                 dxyz2 ≤ r2_cells || continue
                 mask = myz | _box_end_mask(ix, p[1], 1)
                 li = ix + liy + liz

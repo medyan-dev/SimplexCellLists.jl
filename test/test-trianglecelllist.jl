@@ -55,6 +55,19 @@ end
 
     @testset "invalid and degenerate sizes" begin
         @test_throws ArgumentError TriangleCellList{Int64,Float32}((-1,4,4), 2.0f0)
+        for h in (0.0f0, -1.0f0, Inf32, NaN32)
+            @test_throws ArgumentError TriangleCellList{Int64,Float32}((4,4,4), h)
+        end
+        # at most maxintfloat cells along each axis
+        @test_throws ArgumentError TriangleCellList{Int64,Float32}((2^24+1,1,1), 2.0f0)
+        @test_throws ArgumentError TriangleCellList{Int64,Float32}((1,1,typemax(Int)), 2.0f0)
+        @test_throws ArgumentError TriangleCellList{Int64,Float64}((1,2^53+1,1), 2.0)
+        @test TriangleCellList{Int64,Float32}((2^24,0,1), 2.0f0) isa TriangleCellList
+        # the number of cells overflows Int, wrapping around to zero
+        @test_throws OverflowError TriangleCellList{Int64,Float32}((2^24,2^24,2^24), 2.0f0)
+        @test_throws OverflowError TriangleCellList{Int64,Float64}((2^32,2^32,1), 2.0)
+        # a very large grid spacing is allowed
+        @test TriangleCellList{Int64,Float32}((4,4,4), 1f20) isa TriangleCellList
         @test_throws ArgumentError TriangleCellList{Int64,Float32}((4,4,4), 0.0f0)
         # A zero-size axis makes an empty grid: queries find nothing, adds throw.
         tcl = TriangleCellList{Int64,Float32}((0,4,4), 2.0f0)
@@ -245,6 +258,21 @@ end
             @test nearby_tri_ids(tcl, SA[0.0, 0.0, 1.0], 0.4) == Int32[]
         end
 
+        @testset "grid spacing much larger than the coordinates" begin
+            # A cutoff just above the distance must find the triangle, even
+            # across a cell boundary: rounding must not scale with the grid spacing.
+            for h in (1f0, 1f3, 1f6), d in (0.0031f0, 0.00754f0, 0.0177f0), a in 1:3, s in (-1, 1)
+                tcl = TriangleCellList{Int64,Float32}((2,2,2), h)
+                # in the plane of a cell boundary, with the closest point inside
+                u = Base.setindex(zero(SVector{3,Float32}), d, mod1(a + 1, 3))
+                v = Base.setindex(zero(SVector{3,Float32}), d, mod1(a + 2, 3))
+                cell_triangle_add!(tcl, -u - v, 2*u, 2*v, Int64(1))
+                q = Base.setindex(zero(SVector{3,Float32}), s*d, a)
+                @test count_nearby_tris(tcl, q, d*(1 + 16*eps(Float32))) == 1
+                @test count_nearby_tris(tcl, q, d*(1 - 16*eps(Float32))) == 0
+            end
+        end
+
         @testset "brute force comparison" begin
             rng = Xoshiro(1234)
             for trial in 1:300
@@ -281,13 +309,14 @@ end
                     cell_ids = first.(seps)
                     # each triangle reported at most once
                     @test allunique(cell_ids)
-                    # exactly the triangles within the cutoff by dist_sqr
+                    # The cell list may be off by E, and dist_sqr by E/2, where E is
+                    # the largest error allowed by the comment in src/pointcelllist.jl.
+                    tol(id) = 1.5f0*(128*eps(Float32)*max(maximum(abs, q), maximum(p -> maximum(abs, p), tris[id])) + 2*floatmin(Float32)^(1/4))
+                    dist(id) = sqrt(dist_sqr(SA[q], tris[id]))
                     brute_ids = [Int64(i) for i in 1:n_tris if dist_sqr(SA[q], tris[i]) ≤ cutoff2]
-                    @test sort(cell_ids) == brute_ids
-                    # with the separation of dist_sqr_r_s_t, bit for bit
-                    @test all(seps) do (id, sep)
-                        sep === dist_sqr_r_s_t(SA[q], tris[id])[2]
-                    end
+                    # Any id in one set but not the other must be right on the cutoff boundary.
+                    @test all(id -> abs(dist(id) - cutoff) ≤ tol(id), symdiff(cell_ids, brute_ids))
+                    @test all(((id, sep),) -> abs(sqrt(sum(abs2, sep)) - dist(id)) ≤ tol(id), seps)
                 end
             end
         end

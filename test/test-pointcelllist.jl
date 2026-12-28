@@ -52,6 +52,19 @@ total_entries(pcl::PointCellList) = sum(pcl.cells[i].len for i in 1:prod(pcl.siz
 
     @testset "invalid and degenerate sizes" begin
         @test_throws ArgumentError PointCellList{Int64,Float32}((-1,4,4), 2.0f0)
+        for h in (0.0f0, -1.0f0, Inf32, NaN32)
+            @test_throws ArgumentError PointCellList{Int64,Float32}((4,4,4), h)
+        end
+        # at most maxintfloat cells along each axis
+        @test_throws ArgumentError PointCellList{Int64,Float32}((2^24+1,1,1), 2.0f0)
+        @test_throws ArgumentError PointCellList{Int64,Float32}((1,1,typemax(Int)), 2.0f0)
+        @test_throws ArgumentError PointCellList{Int64,Float64}((1,2^53+1,1), 2.0)
+        @test PointCellList{Int64,Float32}((2^24,0,1), 2.0f0) isa PointCellList
+        # the number of cells overflows Int, wrapping around to zero
+        @test_throws OverflowError PointCellList{Int64,Float32}((2^24,2^24,2^24), 2.0f0)
+        @test_throws OverflowError PointCellList{Int64,Float64}((2^32,2^32,1), 2.0)
+        # a very large grid spacing is allowed
+        @test PointCellList{Int64,Float32}((4,4,4), 1f20) isa PointCellList
         # A zero-size axis makes an empty grid: queries find nothing.
         pcl = PointCellList{Int64,Float32}((0,4,4), 2.0f0)
         count = map_nearby_points(pcl, SA[0.5f0, 0.5f0, 0.5f0], 1.0f0, 0) do entry, sep, out
@@ -288,6 +301,25 @@ total_entries(pcl::PointCellList) = sum(pcl.cells[i].len for i in 1:prod(pcl.siz
                 out, true
             end
             @test seps == [p - q]
+        end
+
+        @testset "grid spacing much larger than the coordinates" begin
+            # A cutoff just above the distance must find the point, even across
+            # a cell boundary: rounding must not scale with the grid spacing.
+            count_near(pcl, y, cutoff) = map_nearby_points((entry, sep, n) -> (n + 1, true), pcl, y, cutoff, 0)
+            for h in (1f0, 1f3, 1f6), d in (0.0031f0, 0.00754f0, 0.0177f0), a in 1:3, s in (-1, 1)
+                pcl = PointCellList{Int64,Float32}((2,2,2), h)
+                p = zero(SVector{3,Float32})
+                q = Base.setindex(p, s*d, a)
+                for (x, y) in ((p, q), (q, p))
+                    cell_points_clear!(pcl)
+                    cell_point_add!(pcl, x, Int64(1))
+                    cutoff = d*(1 + 8*eps(Float32))
+                    @test count_near(pcl, y, cutoff) == 1
+                    cutoff = d*(1 - 8*eps(Float32))
+                    @test count_near(pcl, y, cutoff) == 0
+                end
+            end
         end
 
         @testset "brute force comparison" begin
