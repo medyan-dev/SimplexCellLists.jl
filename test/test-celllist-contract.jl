@@ -32,7 +32,7 @@ exact_dist(p::SVector{3}, x::Simplex) = sqrt(BigFloat(dist_sqr(SA[exact(p)], exa
 # The largest error allowed, `E`.
 function contract_error(pos::SVector{3,F}, x::Simplex{N,F}) where {N,F}
     l = max(maximum(abs, pos), maximum(p -> maximum(abs, p), x))
-    128*big(eps(F))*big(l) + 2*big(floatmin(F))^(1//4)
+    64*big(eps(F))*big(l) + big(floatmin(F))^(1//4)
 end
 
 # Descriptions of the rules broken by a query of `l`, which holds `objects`
