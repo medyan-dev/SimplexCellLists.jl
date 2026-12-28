@@ -1,4 +1,26 @@
-const MAP_NEARBY_ACCURACY_DOC = """
+"""
+    map_nearby(f, cell_list, pos::SVector{3, F}, cutoff::F, out) -> out
+
+Call `f` for every object in `cell_list` whose closest point to `pos` is within
+`cutoff` distance, subject to the rounding error described under Accuracy below.
+Each object is reported at most once, even if it is stored in many cells.
+
+The objects and the type of `entry` passed to `f` depend on the type of `cell_list`:
+
+- [`PointCellList{T,F}`](@ref PointCellList): points, as [`CellPointEntry{T,F}`](@ref CellPointEntry).
+- [`LineSegCellList{T,F}`](@ref LineSegCellList): line segments, as [`CellLineSegEntry{T,F}`](@ref CellLineSegEntry).
+- [`TriangleCellList{T,F}`](@ref TriangleCellList): triangles, as [`CellTriangleEntry{T,F}`](@ref CellTriangleEntry).
+
+# Arguments
+- `f(entry, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback called for each
+  nearby object, in an unspecified order that depends only on `cell_list`, `pos`, and
+  `cutoff`. `sep` is the separation vector from `pos` to the closest point on the object.
+  Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
+- `cell_list`: the cell list to query.
+- `pos`: query point.
+- `cutoff`: maximum distance. If zero, returns `out` immediately.
+- `out`: initial accumulator value, threaded through `f` and returned.
+
 # Accuracy
 
 Because of rounding, `f` may be called for an object slightly farther than
@@ -36,12 +58,59 @@ The constructor throws if an axis has more than `maxintfloat(F)` cells, but
 it does not check all of the other limits. Outside the limits, a query may
 throw or give wrong results, but it never accesses memory out of bounds.
 """
+function map_nearby end
+
+"""
+    cell_add!(pcl::PointCellList{T,F}, p0::SVector{3, F}, id::T)::Nothing
+    cell_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing
+    cell_add!(tcl::TriangleCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, p2::SVector{3, F}, id::T)::Nothing
+    cell_add!(cell_list, x, id::T)::Nothing
+
+Insert an object into a cell list, to be found by [`map_nearby`](@ref). The vertices of
+the object are separate arguments, or an `SVector` `x` of all of them, such as `SA[p0, p1]`
+for a line segment.
+
+The cells an entry is added to depend on the type of the cell list:
+
+- [`PointCellList`](@ref): a [`CellPointEntry`](@ref) is added to the cell containing the
+  point.
+- [`LineSegCellList`](@ref): a [`CellLineSegEntry`](@ref) is added to every cell the line
+  segment passes through.
+- [`TriangleCellList`](@ref): a [`CellTriangleEntry`](@ref) is added to every cell the
+  axis-aligned bounding box of the triangle touches.
+
+Vertices are not required to be within the grid bounds: parts of the object outside the
+grid are stored in the nearest boundary cells, and queries account for this. Objects far
+outside the grid accumulate in boundary cells, which can slow down queries near those
+boundaries.
+
+Throws an `ArgumentError` if a coordinate of a line segment or triangle is NaN or Inf, or
+if the squared length of a line segment overflows `F`.
+
+# Arguments
+- `pcl`, `scl`, `tcl`, `cell_list`: the cell list to insert into.
+- `p0`, `p1`, `p2`: vertices of the object.
+- `x`: `SVector` of the vertices of the object.
+- `id`: ID for this object. IDs need not be unique: each call adds a new object,
+  even if one with the same ID and coordinates is already stored. It never
+  replaces or updates a stored object.
+"""
+function cell_add! end
+
+"""
+    cell_clear!(cell_list)::Nothing
+
+Remove all objects from `cell_list`, a [`PointCellList`](@ref),
+[`LineSegCellList`](@ref), or [`TriangleCellList`](@ref). The memory of the
+cells is kept, so that adding objects again allocates less.
+"""
+function cell_clear! end
 
 """
     CellPointEntry{T,F}
 
-A single point's entry in one voxel cell. Created by [`cell_point_add!`](@ref)
-and read by [`map_nearby_points`](@ref).
+A single point's entry in one voxel cell. Created by [`cell_add!`](@ref)
+and read by [`map_nearby`](@ref).
 
 # Fields
 - `pos::SVector{3,F}`: point position.
@@ -83,8 +152,8 @@ end
 An origin-centered 3D voxel grid for spatial queries on points. The grid spans
 `[-size * grid_spacing/2, size * grid_spacing/2)` in each dimension.
 
-Insert points with [`cell_point_add!`](@ref) and query with
-[`map_nearby_points`](@ref). Use [`cell_points_clear!`](@ref) to reset.
+Insert points with [`cell_add!`](@ref) and query with
+[`map_nearby`](@ref). Use [`cell_clear!`](@ref) to reset.
 
 Positions are not required to be within the grid bounds: points outside the
 grid are stored in the nearest boundary cell, and queries account for this.
@@ -117,32 +186,20 @@ function PointCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F}
 end
 PointCellList{T,F}(size::NTuple{3, Int}, grid_spacing::F) where {T,F} = PointCellList{T,F}(SVector{3,Int}(size...), grid_spacing)
 
-"""
-    cell_points_clear!(pcl::PointCellList)::Nothing
-
-Remove all points.
-"""
-function cell_points_clear!(pcl::PointCellList{T,F})::Nothing where {T,F}
+function cell_clear!(pcl::PointCellList{T,F})::Nothing where {T,F}
     for i in eachindex(pcl.cells)
         pcl.cells[i] = CellPoint{T,F}(pcl.cells[i].list, 0)
     end
 end
 
 """
-    cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing
+    cell_points_clear!(pcl::PointCellList)::Nothing
 
-Insert a point into the cell list, adding a [`CellPointEntry`](@ref) to the cell
-containing the point. If the point is outside the grid bounds, it is added to
-the nearest boundary cell.
-
-# Arguments
-- `pcl`: the point cell list to insert into.
-- `pos`: point position.
-- `id`: ID for this point. IDs need not be unique: each call adds a new point,
-  even if one with the same ID and coordinates is already stored. It never
-  replaces or updates a stored point.
+Remove all points. Same as [`cell_clear!`](@ref) with a [`PointCellList`](@ref).
 """
-function cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing where {T,F}
+cell_points_clear!(pcl::PointCellList)::Nothing = cell_clear!(pcl)
+
+function cell_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = pcl.inv_half_grid_spacing
     sz = pcl.size
     @argcheck all(>(0), sz)
@@ -161,26 +218,18 @@ function cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::No
     @inbounds pcl.cells[begin + li] = _cell_push_entry!(pcl.cells[begin + li], entry)
     nothing
 end
+@inline cell_add!(pcl::PointCellList{T,F}, x::Point{F}, id::T) where {T,F} = cell_add!(pcl, x[1], id)
 
 """
-    map_nearby_points(f, pcl::PointCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
+    cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T)::Nothing
 
-Call `f` for every point in `pcl` within `cutoff` distance of `pos`, subject to
-the rounding error described under Accuracy below.
+Insert the point at `pos` into the cell list.
 
-# Arguments
-- `f(entry::CellPointEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
-  called for each nearby point, in an unspecified order that depends only on `pcl`, `pos`,
-  and `cutoff`. `sep` is the separation vector from `pos` to the point (`entry.pos - pos`).
-  Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
-- `pcl`: the point cell list to query.
-- `pos`: query point.
-- `cutoff`: maximum distance. If zero, returns `out` immediately.
-- `out`: initial accumulator value, threaded through `f` and returned.
-
-$MAP_NEARBY_ACCURACY_DOC
+Same as [`cell_add!`](@ref) with a [`PointCellList`](@ref), see there for the details.
 """
-function map_nearby_points(
+cell_point_add!(pcl::PointCellList{T,F}, pos::SVector{3, F}, id::T) where {T,F} = cell_add!(pcl, pos, id)
+
+function map_nearby(
         f,
         pcl::PointCellList{T,F},
         pos::SVector{3, F},
@@ -195,7 +244,7 @@ function map_nearby_points(
     strides = SVector(1, sz[1], sz[1]*sz[2])
     # Clamping the query into the grid box makes the cube test below treat
     # boundary cells as extending outward to infinity, so points clamped into
-    # boundary cells by cell_point_add! are never pruned away. For any stored
+    # boundary cells by cell_add! are never pruned away. For any stored
     # point q in cell c, dist(clamped pos_norm, cube of c) ≤ |pos - q| * 2/h,
     # so the test stays conservative. Clamping in F before converting to Int
     # also keeps far away queries and huge cutoffs from overflowing Int.
@@ -239,4 +288,24 @@ function map_nearby_points(
         end
     end
     out
+end
+
+"""
+    map_nearby_points(f, pcl::PointCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
+
+Call `f` for every point in `pcl` within `cutoff` distance of `pos`.
+
+Same as [`map_nearby`](@ref) with a [`PointCellList`](@ref), see there for the
+arguments and accuracy.
+"""
+@inline function map_nearby_points(
+        f::Func,
+        pcl::PointCellList{T,F},
+        pos::SVector{3, F},
+        cutoff::F,
+        out,
+    ) where {Func,T,F}
+    # Func makes Julia specialize on f, which it may not do for a function
+    # argument that is only passed on.
+    map_nearby(f, pcl, pos, cutoff, out)
 end

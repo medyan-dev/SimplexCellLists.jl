@@ -33,18 +33,18 @@ using SimplexCellLists, StaticArrays
 
 # 10×10×10 grid of cells, each 1.0 wide, centered on the origin
 pcl = PointCellList{Int64,Float32}((10, 10, 10), 1.0f0)
-cell_point_add!(pcl, SA[0.1f0, 0.2f0, 0.3f0], 1)
-cell_point_add!(pcl, SA[0.3f0, 0.2f0, 0.3f0], 2)
+cell_add!(pcl, SA[0.1f0, 0.2f0, 0.3f0], 1)
+cell_add!(pcl, SA[0.3f0, 0.2f0, 0.3f0], 2)
 
 # Count the points within 0.5 of the origin
-n = map_nearby_points(pcl, SA[0.0f0, 0.0f0, 0.0f0], 0.5f0, 0) do entry, sep, count
+n = map_nearby(pcl, SA[0.0f0, 0.0f0, 0.0f0], 0.5f0, 0) do entry, sep, count
     (count + 1, true)
 end
 ```
 
-`LineSegCellList`, `cell_line_seg_add!`, and `map_nearby_line_segs` are the line segment analogs,
-`TriangleCellList`, `cell_triangle_add!`, and `map_nearby_triangles` are the triangle analogs,
-and `cell_points_clear!`/`cell_line_segs_clear!`/`cell_triangles_clear!` reset a list for reuse.
+`LineSegCellList` and `TriangleCellList` are the line segment and triangle analogs.
+For all three types of cell list, `cell_add!` adds an object, given as its 1, 2, or 3 vertices or an `SVector` of them,
+`map_nearby` queries the list, and `cell_clear!` resets it for reuse.
 Line segments and triangles that span several cells are reported once per query.
 
 ## Distances
