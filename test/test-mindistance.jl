@@ -1,44 +1,36 @@
 # Test min distance functions
 
-using JuMP
 using StaticArrays
 using LinearAlgebra
 using SimplexCellLists
 using Random
 using Test
-using Clarabel
 using SimplexCellLists: dist_sqr, dist_sqr_r_s_t
 
 
-function refDist2(points1,points2)
-    model = Model(Clarabel.Optimizer)
-    set_optimizer_attribute(model, "tol_gap_rel", 1E-12)
-    set_optimizer_attribute(model, "tol_gap_abs", 0.0)
-    set_silent(model)
-    n1 = length(points1)
-    n2 = length(points2)
-    dims = length(points1[1])
-    @assert length(points1[1])==length(points2[1])
-    @variable(model, s[i = 1:n1] ≥ 0)
-    @variable(model, t[i = 1:n2] ≥ 0)
-    @constraint(model, sum(s[i] for i in 1:n1) == 1)
-    @constraint(model, sum(t[i] for i in 1:n2) == 1)
-    @expression(model, pt1[i = 1:dims], sum(s[j]*points1[j][i] for j in 1:n1))
-    @expression(model, pt2[i = 1:dims], sum(t[j]*points2[j][i] for j in 1:n2))
-    @expression(model, d[i = 1:dims], pt1[i]-pt2[i])
-    @objective(model, Min, sum(d[i]*d[i] for i in 1:dims))
-    optimize!(model)
-    objective_value(model)
+# Return points covering a simplex, those with barycentric weights that are
+# multiples of 1/10.
+grid_points(x::SVector{1}) = [x[1]]
+grid_points(x::SVector{2}) = [((10 - i)*x[1] + i*x[2])/10 for i in 0:10]
+grid_points(x::SVector{3}) = [((10 - i - j)*x[1] + i*x[2] + j*x[3])/10 for i in 0:10 for j in 0:(10 - i)]
+
+# Return the minimum squared distance between grid points on two simplexes.
+function grid_dist_sqr(a, b)
+    qs = grid_points(b)
+    minimum(p -> minimum(q -> sum(abs2, q - p), qs), grid_points(a))
 end
 
 Random.seed!(1234)
 
+# A smoke test against a grid search. `d2` can't be too small, as `r` is checked
+# to join a point on `a` to a point on `b`, so only check that no pair of grid
+# points is closer. The `Rational{BigInt}` tests below check the minimum exactly.
 function distance_tests(as, bs)
     for i in eachindex(as, bs)
         local a = as[i]
         local b = bs[i]
         local d2, r, s, t = dist_sqr_r_s_t(a, b)
-        @test refDist2(a, b) ≈ d2 atol = 1E-10 rtol = 1E-11
+        @test sqrt(d2) ≤ sqrt(grid_dist_sqr(a, b)) + 1E-12
         @test d2 === dist_sqr(a, b)
         @test r ⋅ r ≈ d2 atol = 1E-10 rtol = 1E-11
         local s_all = [one(eltype(s)) - sum(s); s;]
@@ -123,12 +115,7 @@ end
         SA[0.48609530074630236, 0.14522371134511514, 0.7921987380603223], 
         SA[0.1937122261241142, 0.9991063549453244, 0.3332458906215262],
     ]
-    ref_d2min = refDist2(a,b)
-    d2min = SimplexCellLists.dist_sqr(a,b)
-    # This test was broken due to an issue with Clarabel.jl
-    # See https://github.com/oxfordcontrol/Clarabel.jl/issues/103
-    # This issue was resolved in https://github.com/oxfordcontrol/Clarabel.jl/pull/114
-    @test ref_d2min ≈ d2min atol = 1E-11 rtol = 1E-11
+    distance_tests([a], [b])
 end
 
 # Simplexes about 100 across, 0.01 apart. Expanding the squared distance, as
