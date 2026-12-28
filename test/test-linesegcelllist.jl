@@ -374,7 +374,7 @@ end
                         cell_line_seg_add!(scl, on_axis(x0, a), on_axis(x1, a), Int64(1))
                         xq = x1 + s*gap
                         d = abs(Float64(xq) - Float64(x1))
-                        tol = 128*eps(Float32)*max(abs(x0), abs(xq))
+                        tol = 64*eps(Float32)*max(abs(x0), abs(xq))
                         @test count_near(scl, on_axis(xq, a), Float32(d + 1.01*tol)) == 1
                     end
                 end

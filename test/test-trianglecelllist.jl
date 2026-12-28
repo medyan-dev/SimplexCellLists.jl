@@ -311,7 +311,7 @@ end
                     @test allunique(cell_ids)
                     # The cell list may be off by E, and dist_sqr by E/2, where E is
                     # the largest error allowed by the comment in src/pointcelllist.jl.
-                    tol(id) = 1.5f0*(128*eps(Float32)*max(maximum(abs, q), maximum(p -> maximum(abs, p), tris[id])) + 2*floatmin(Float32)^(1/4))
+                    tol(id) = 1.5f0*(64*eps(Float32)*max(maximum(abs, q), maximum(p -> maximum(abs, p), tris[id])) + floatmin(Float32)^(1/4))
                     dist(id) = sqrt(dist_sqr(SA[q], tris[id]))
                     brute_ids = [Int64(i) for i in 1:n_tris if dist_sqr(SA[q], tris[i]) ≤ cutoff2]
                     # Any id in one set but not the other must be right on the cutoff boundary.
