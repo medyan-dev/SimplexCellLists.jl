@@ -1,4 +1,4 @@
-# Check the rules in the comment at the top of src/pointcelllist.jl for all
+# Check the rules in the docstring of `map_nearby` for all
 # three cell lists, against exact distances from `Rational{BigInt}` coordinates.
 using SimplexCellLists
 using SimplexCellLists: Simplex, Point
@@ -6,20 +6,14 @@ using StaticArrays
 using Random
 using Test
 
-# The same interface for the three cell lists, picked by the number of vertices.
+# An empty cell list for objects of type `Simplex{N,F}`.
 contract_list(::Type{Simplex{1,F}}, sz, h) where F = PointCellList{Int,F}(sz, h)
 contract_list(::Type{Simplex{2,F}}, sz, h) where F = LineSegCellList{Int,F}(sz, h)
 contract_list(::Type{Simplex{3,F}}, sz, h) where F = TriangleCellList{Int,F}(sz, h)
-contract_add!(l::PointCellList, x, id) = cell_point_add!(l, x[1], id)
-contract_add!(l::LineSegCellList, x, id) = cell_line_seg_add!(l, x[1], x[2], id)
-contract_add!(l::TriangleCellList, x, id) = cell_triangle_add!(l, x[1], x[2], x[3], id)
-contract_map(f, l::PointCellList, pos, cutoff, out) = map_nearby_points(f, l, pos, cutoff, out)
-contract_map(f, l::LineSegCellList, pos, cutoff, out) = map_nearby_line_segs(f, l, pos, cutoff, out)
-contract_map(f, l::TriangleCellList, pos, cutoff, out) = map_nearby_triangles(f, l, pos, cutoff, out)
 
 # The `(id, sep)` of each call, stopping early at call number `stop_at`.
 function contract_calls(l, pos::SVector{3,F}, cutoff::F, stop_at=typemax(Int)) where F
-    contract_map(l, pos, cutoff, Tuple{Int,SVector{3,F}}[]) do entry, sep, out
+    map_nearby(l, pos, cutoff, Tuple{Int,SVector{3,F}}[]) do entry, sep, out
         push!(out, (entry.id, sep))
         out, length(out) < stop_at
     end
@@ -123,7 +117,7 @@ end
             sz, h, objects, pos = contract_case(rng, S)
             l = contract_list(S, sz, h)
             for (i, x) in pairs(objects)
-                contract_add!(l, x, i)
+                cell_add!(l, x, i)
             end
             ds = [exact_dist(pos, x) for x in objects]
             Es = [contract_error(pos, x) for x in objects]
@@ -148,6 +142,29 @@ end
         @test n_not_found > 10_000
     end
 
+    @testset "cell_add! with separate vertices" begin
+        a = contract_list(S, SVector(3, 3, 3), F(1))
+        b = contract_list(S, SVector(3, 3, 3), F(1))
+        x = S(ntuple(i -> SVector{3,F}(i == 1, i == 2, i == 3), N))
+        @test cell_add!(a, x, 1) === nothing
+        @test cell_add!(b, x..., 1) === nothing
+        entries(l) = [c.list[1:c.len] for c in l.cells]
+        @test entries(a) == entries(b)
+        @test sum(length, entries(a)) > 0
+    end
+
+    @testset "cell_clear!" begin
+        l = contract_list(S, SVector(3, 3, 3), F(1))
+        x = S(ntuple(i -> SVector{3,F}(i == 1, i == 2, i == 3), N))
+        pos = zero(SVector{3,F})
+        cell_add!(l, x, 1)
+        @test first.(contract_calls(l, pos, F(2))) == [1]
+        @test cell_clear!(l) === nothing
+        @test isempty(contract_calls(l, pos, F(2)))
+        cell_add!(l, x, 2)
+        @test first.(contract_calls(l, pos, F(2))) == [2]
+    end
+
     @testset "no out of bounds access outside the limits" begin
         # Pkg.test runs with --check-bounds=yes, so an access out of bounds throws.
         rng = Xoshiro(1234)
@@ -158,7 +175,7 @@ end
             l = contract_list(S, SVector{3}(rand(rng, 1:5, 3)), rand(rng, spacings))
             for i in 1:3
                 x = S(ntuple(_ -> SVector{3,F}(rand(rng, special, 3)), N))
-                allow_throw(() -> contract_add!(l, x, i))
+                allow_throw(() -> cell_add!(l, x, i))
             end
             allow_throw(() -> contract_calls(l, SVector{3,F}(rand(rng, special, 3)), rand(rng, special))) && (n_queries += 1)
         end

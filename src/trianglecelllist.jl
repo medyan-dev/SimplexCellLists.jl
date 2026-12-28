@@ -1,8 +1,8 @@
 """
     CellTriangleEntry{T,F}
 
-A single triangle's entry in one voxel cell. Created by [`cell_triangle_add!`](@ref)
-and read by [`map_nearby_triangles`](@ref).
+A single triangle's entry in one voxel cell. Created by [`cell_add!`](@ref)
+and read by [`map_nearby`](@ref).
 
 # Fields
 - `id::T`: triangle ID.
@@ -30,8 +30,8 @@ CellTriangle{T,F}() where {T,F} = CellTriangle{T,F}(Memory{CellTriangleEntry{T,F
 An origin-centered 3D voxel grid for spatial queries on triangles. The grid spans
 `[-size * grid_spacing/2, size * grid_spacing/2)` in each dimension.
 
-Insert triangles with [`cell_triangle_add!`](@ref) and query with
-[`map_nearby_triangles`](@ref). Use [`cell_triangles_clear!`](@ref) to reset.
+Insert triangles with [`cell_add!`](@ref) and query with
+[`map_nearby`](@ref). Use [`cell_clear!`](@ref) to reset.
 
 Positions are not required to be within the grid bounds: parts of a triangle
 outside the grid are stored in the nearest boundary cells, and queries account
@@ -64,51 +64,27 @@ function TriangleCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,
 end
 TriangleCellList{T,F}(size::NTuple{3, Int}, grid_spacing::F) where {T,F} = TriangleCellList{T,F}(SVector{3,Int}(size...), grid_spacing)
 
-"""
-    cell_triangles_clear!(tcl::TriangleCellList)::Nothing
-
-Remove all triangles.
-"""
-function cell_triangles_clear!(tcl::TriangleCellList{T,F})::Nothing where {T,F}
+function cell_clear!(tcl::TriangleCellList{T,F})::Nothing where {T,F}
     for i in eachindex(tcl.cells)
         tcl.cells[i] = CellTriangle{T,F}(tcl.cells[i].list, 0)
     end
 end
+
+"""
+    cell_triangles_clear!(tcl::TriangleCellList)::Nothing
+
+Remove all triangles. Same as [`cell_clear!`](@ref) with a [`TriangleCellList`](@ref).
+"""
+cell_triangles_clear!(tcl::TriangleCellList)::Nothing = cell_clear!(tcl)
 
 # Return the `box_ends` bits of axis `a` (1 to 3) for the cell `i` of the
 # range `lo:hi`, see `CellTriangleEntry`.
 @inline _box_end_bits(i::Int, lo::Int, hi::Int, a::Int)::UInt8 =
     (UInt8(i == lo) << (a - 1)) | (UInt8(i == hi) << (a + 2))
 
-"""
-    cell_triangle_add!(tcl::TriangleCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, p2::SVector{3, F}, id::T)::Nothing
-
-Insert the triangle with vertices `p0`, `p1`, and `p2` into the cell list, adding a
-[`CellTriangleEntry`](@ref) to every cell its axis-aligned bounding box touches. Each entry
-records where its cell is in that range of cells, so
-[`map_nearby_triangles`](@ref) reports the triangle exactly once.
-
-Positions are not required to be within the grid bounds: parts of the triangle
-outside the grid are stored in the nearest boundary cells, and queries account
-for this. Triangles far outside the grid accumulate in boundary cells, which can
-slow down queries near those boundaries.
-
-Throws an `ArgumentError` if a coordinate is NaN or Inf.
-
-# Arguments
-- `tcl`: the triangle cell list to insert into.
-- `p0`, `p1`, `p2`: triangle vertices.
-- `id`: ID for this triangle. IDs need not be unique: each call adds a new triangle,
-  even if one with the same ID and coordinates is already stored. It never
-  replaces or updates a stored triangle.
-"""
-function cell_triangle_add!(
-        tcl::TriangleCellList{T,F},
-        p0::SVector{3, F},
-        p1::SVector{3, F},
-        p2::SVector{3, F},
-        id::T,
-    )::Nothing where {T,F}
+# Each entry records where its cell is in the range of cells touched by the
+# bounding box, so map_nearby reports the triangle exactly once.
+function cell_add!(tcl::TriangleCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, p2::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = tcl.inv_half_grid_spacing
     sz = tcl.size
     @argcheck all(>(0), sz)
@@ -116,7 +92,7 @@ function cell_triangle_add!(
     strides = SVector(1, sz[1], sz[1]*sz[2])
     tri = SA[p0, p1, p2]
     # The cells touched by the bounding box, in doubled coordinates as in
-    # cell_point_add!. min and max are exact, and scaling, clamping, and
+    # cell_add! for points. min and max are exact, and scaling, clamping, and
     # round2grid are monotone, so every vertex's cell is in the range.
     lo = round2grid(clamp.(min.(p0, p1, p2) * h2_inv, -F.(sz), prevfloat.(F.(sz))), sz)
     hi = round2grid(clamp.(max.(p0, p1, p2) * h2_inv, -F.(sz), prevfloat.(F.(sz))), sz)
@@ -137,6 +113,17 @@ function cell_triangle_add!(
     end
     nothing
 end
+@inline cell_add!(tcl::TriangleCellList{T,F}, x::Triangle{F}, id::T) where {T,F} = cell_add!(tcl, x[1], x[2], x[3], id)
+
+"""
+    cell_triangle_add!(tcl::TriangleCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, p2::SVector{3, F}, id::T)::Nothing
+
+Insert the triangle with vertices `p0`, `p1`, and `p2` into the cell list.
+
+Same as [`cell_add!`](@ref) with a [`TriangleCellList`](@ref), see there for the details.
+"""
+cell_triangle_add!(tcl::TriangleCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, p2::SVector{3, F}, id::T) where {T,F} =
+    cell_add!(tcl, p0, p1, p2, id)
 
 # Return the `box_ends` bits of axis `a` an entry in the cell `i` must have
 # to be reported to a query in the cell `p`: the first cell bit if `i` is
@@ -144,26 +131,7 @@ end
 @inline _box_end_mask(i::Int, p::Int, a::Int)::UInt8 =
     (UInt8(i > p) << (a - 1)) | (UInt8(i < p) << (a + 2))
 
-"""
-    map_nearby_triangles(f, tcl::TriangleCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
-
-Call `f` for every triangle in `tcl` whose closest point to `pos` is within
-`cutoff` distance, subject to the rounding error described under Accuracy below.
-Each triangle is reported at most once, even if it is stored in many cells.
-
-# Arguments
-- `f(entry::CellTriangleEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
-  called for each nearby triangle, in an unspecified order that depends only on `tcl`,
-  `pos`, and `cutoff`. `sep` is the separation vector from `pos` to the closest point on the
-  triangle. Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
-- `tcl`: the triangle cell list to query.
-- `pos`: query point.
-- `cutoff`: maximum distance. If zero, returns `out` immediately.
-- `out`: initial accumulator value, threaded through `f` and returned.
-
-$MAP_NEARBY_ACCURACY_DOC
-"""
-function map_nearby_triangles(
+function map_nearby(
         f,
         tcl::TriangleCellList{T,F},
         pos::SVector{3, F},
@@ -236,4 +204,24 @@ function map_nearby_triangles(
         end
     end
     out
+end
+
+"""
+    map_nearby_triangles(f, tcl::TriangleCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
+
+Call `f` for every triangle in `tcl` within `cutoff` distance of `pos`.
+
+Same as [`map_nearby`](@ref) with a [`TriangleCellList`](@ref), see there for the
+arguments and accuracy.
+"""
+@inline function map_nearby_triangles(
+        f::Func,
+        tcl::TriangleCellList{T,F},
+        pos::SVector{3, F},
+        cutoff::F,
+        out,
+    ) where {Func,T,F}
+    # Func makes Julia specialize on f, which it may not do for a function
+    # argument that is only passed on.
+    map_nearby(f, tcl, pos, cutoff, out)
 end

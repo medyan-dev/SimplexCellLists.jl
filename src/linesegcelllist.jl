@@ -2,8 +2,8 @@
 """
     CellLineSegEntry{T,F}
 
-A single line segment's contribution to one voxel cell. Created by [`cell_line_seg_add!`](@ref)
-and read by [`map_nearby_line_segs`](@ref).
+A single line segment's contribution to one voxel cell. Created by [`cell_add!`](@ref)
+and read by [`map_nearby`](@ref).
 
 # Fields
 - `id::T`: line segment ID.
@@ -56,8 +56,8 @@ CellLineSeg{T,F}() where {T,F} = CellLineSeg{T,F}(Memory{CellLineSegEntry{T,F}}(
 An origin-centered 3D voxel grid for spatial queries on line segments. The grid spans
 `[-size * grid_spacing/2, size * grid_spacing/2)` in each dimension.
 
-Insert line segments with [`cell_line_seg_add!`](@ref) and query with
-[`map_nearby_line_segs`](@ref). Use [`cell_line_segs_clear!`](@ref) to reset.
+Insert line segments with [`cell_add!`](@ref) and query with
+[`map_nearby`](@ref). Use [`cell_clear!`](@ref) to reset.
 
 Positions are not required to be within the grid bounds: parts of a line segment
 outside the grid are stored in the nearest boundary cells, and queries account
@@ -90,43 +90,24 @@ function LineSegCellList{T,F}(size::SVector{3, Int}, grid_spacing::F) where {T,F
 end
 LineSegCellList{T,F}(size::NTuple{3, Int}, grid_spacing::F) where {T,F} = LineSegCellList{T,F}(SVector{3,Int}(size...), grid_spacing)
 
-"""
-    cell_line_segs_clear!(scl::LineSegCellList)::Nothing
-
-Remove all line segments.
-"""
-function cell_line_segs_clear!(scl::LineSegCellList{T,F})::Nothing where {T,F}
+function cell_clear!(scl::LineSegCellList{T,F})::Nothing where {T,F}
     for i in eachindex(scl.cells)
         scl.cells[i] = CellLineSeg{T,F}(scl.cells[i].list, 0)
     end
 end
 
 """
-    cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing
+    cell_line_segs_clear!(scl::LineSegCellList)::Nothing
 
-Insert a line segment into the cell list, adding a [`CellLineSegEntry`](@ref) to every cell the
-line segment passes through. Each entry records the parametric range of the line segment owned
-by its cell; the ranges partition the line segment so [`map_nearby_line_segs`](@ref) reports it
-exactly once.
-
-Uses the Amanatides & Woo "Fast Voxel Traversal" algorithm (1987) for 3D DDA traversal.
-
-Positions are not required to be within the grid bounds: parts of the line segment outside the
-grid are owned by the nearest boundary cells, and queries account for this. Line segments far
-outside the grid accumulate in boundary cells, which can slow down queries near those boundaries.
-
-Throws an `ArgumentError` if the length of the line segment is not finite: for example if a
-coordinate is NaN or Inf, or if the squared length overflows `F`.
-
-# Arguments
-- `scl`: the line segment cell list to insert into.
-- `p0`: line segment start point.
-- `p1`: line segment end point.
-- `id`: ID for this line segment. IDs need not be unique: each call adds a new line segment,
-  even if one with the same ID and coordinates is already stored. It never
-  replaces or updates a stored line segment.
+Remove all line segments. Same as [`cell_clear!`](@ref) with a [`LineSegCellList`](@ref).
 """
-function cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing where {T,F}
+cell_line_segs_clear!(scl::LineSegCellList)::Nothing = cell_clear!(scl)
+
+# Uses the Amanatides & Woo "Fast Voxel Traversal" algorithm (1987) for 3D DDA
+# traversal. Each entry records the parametric range of the line segment owned
+# by its cell. The ranges partition the line segment, so map_nearby reports it
+# exactly once.
+function cell_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing where {T,F}
     h2_inv = scl.inv_half_grid_spacing
     sz = scl.size
     @argcheck all(>(0), sz)
@@ -193,28 +174,18 @@ function cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SV
     end
     nothing
 end
-
+@inline cell_add!(scl::LineSegCellList{T,F}, x::LineSeg{F}, id::T) where {T,F} = cell_add!(scl, x[1], x[2], id)
 
 """
-    map_nearby_line_segs(f, scl::LineSegCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
+    cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T)::Nothing
 
-Call `f` for every line segment in `scl` whose closest point to `pos` is within
-`cutoff` distance, subject to the rounding error described under Accuracy below.
-Each line segment is reported at most once, even if it is stored in many cells.
+Insert the line segment from `p0` to `p1` into the cell list.
 
-# Arguments
-- `f(entry::CellLineSegEntry{T,F}, sep::SVector{3,F}, out) -> (out, cont::Bool)`: callback
-  called for each nearby line segment, in an unspecified order that depends only on `scl`,
-  `pos`, and `cutoff`. `sep` is the separation vector from `pos` to the closest point on the
-  line segment. Return `(new_out, true)` to continue, or `(new_out, false)` to stop early.
-- `scl`: the line segment cell list to query.
-- `pos`: query point.
-- `cutoff`: maximum distance. If zero, returns `out` immediately.
-- `out`: initial accumulator value, threaded through `f` and returned.
-
-$MAP_NEARBY_ACCURACY_DOC
+Same as [`cell_add!`](@ref) with a [`LineSegCellList`](@ref), see there for the details.
 """
-function map_nearby_line_segs(
+cell_line_seg_add!(scl::LineSegCellList{T,F}, p0::SVector{3, F}, p1::SVector{3, F}, id::T) where {T,F} = cell_add!(scl, p0, p1, id)
+
+function map_nearby(
         f,
         scl::LineSegCellList{T,F},
         pos::SVector{3, F},
@@ -279,4 +250,24 @@ function map_nearby_line_segs(
         end
     end
     out
+end
+
+"""
+    map_nearby_line_segs(f, scl::LineSegCellList{T,F}, pos::SVector{3, F}, cutoff::F, out) -> out
+
+Call `f` for every line segment in `scl` within `cutoff` distance of `pos`.
+
+Same as [`map_nearby`](@ref) with a [`LineSegCellList`](@ref), see there for the
+arguments and accuracy.
+"""
+@inline function map_nearby_line_segs(
+        f::Func,
+        scl::LineSegCellList{T,F},
+        pos::SVector{3, F},
+        cutoff::F,
+        out,
+    ) where {Func,T,F}
+    # Func makes Julia specialize on f, which it may not do for a function
+    # argument that is only passed on.
+    map_nearby(f, scl, pos, cutoff, out)
 end

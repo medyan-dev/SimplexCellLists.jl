@@ -19,6 +19,9 @@ export dist_sqr
 export dist_sqr_r_s_t
 
 include("pointcelllist.jl")
+export cell_add!
+export map_nearby
+export cell_clear!
 export PointCellList
 export CellPointEntry
 export cell_point_add!
@@ -46,15 +49,21 @@ export cell_triangles_clear!
 let T = Int64, F = Float32
     precompile(PointCellList{T,F}, (SVector{3,Int}, F))
     precompile(PointCellList{T,F}, (NTuple{3,Int}, F))
+    precompile(cell_clear!, (PointCellList{T,F},))
     precompile(cell_points_clear!, (PointCellList{T,F},))
+    precompile(cell_add!, (PointCellList{T,F}, SVector{3,F}, T))
     precompile(cell_point_add!, (PointCellList{T,F}, SVector{3,F}, T))
     precompile(LineSegCellList{T,F}, (SVector{3,Int}, F))
     precompile(LineSegCellList{T,F}, (NTuple{3,Int}, F))
+    precompile(cell_clear!, (LineSegCellList{T,F},))
     precompile(cell_line_segs_clear!, (LineSegCellList{T,F},))
+    precompile(cell_add!, (LineSegCellList{T,F}, SVector{3,F}, SVector{3,F}, T))
     precompile(cell_line_seg_add!, (LineSegCellList{T,F}, SVector{3,F}, SVector{3,F}, T))
     precompile(TriangleCellList{T,F}, (SVector{3,Int}, F))
     precompile(TriangleCellList{T,F}, (NTuple{3,Int}, F))
+    precompile(cell_clear!, (TriangleCellList{T,F},))
     precompile(cell_triangles_clear!, (TriangleCellList{T,F},))
+    precompile(cell_add!, (TriangleCellList{T,F}, SVector{3,F}, SVector{3,F}, SVector{3,F}, T))
     precompile(cell_triangle_add!, (TriangleCellList{T,F}, SVector{3,F}, SVector{3,F}, SVector{3,F}, T))
 end
 
