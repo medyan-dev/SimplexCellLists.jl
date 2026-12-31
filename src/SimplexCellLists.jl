@@ -157,6 +157,7 @@ export setup_neighbors_sort_sweep!
 
 include("neighbor-lists-grid.jl")
 export setup_neighbors_grid!
+export GridWorkspace
 
 # Precompile the neighbor list builds for the default policy
 precompile(NeighborLists, (DefaultCollidePolicy,))

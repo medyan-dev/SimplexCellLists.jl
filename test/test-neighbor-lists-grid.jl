@@ -590,3 +590,43 @@ end
         @test nl.PPNL == edges
     end
 end
+
+@testset "Reusable grid and ordered parallel searches" begin
+    rng = Xoshiro(492)
+    policy = DefaultCollidePolicy()
+    serial, parallel = NeighborLists(policy), NeighborLists(policy)
+    params(n) = fill(DefaultObjectParams(1f0, UInt32(1), UInt32(0)), n)
+    for T in (Float32, Float64)
+        workspace = GridWorkspace(SVector{3,T}[], policy)
+        for n in (3300, 0, 32, 1550, 3300)
+            pos = [T(1000) * rand(rng, SVector{3,T}) for _ in 1:n+2]
+            # Short edges and occasional long ones occupy different levels.
+            for i in 2:n+2
+                if i % 4 != 0
+                    pos[i] = pos[i-1] + T(2) * randn(rng, SVector{3,T})
+                end
+            end
+            radii = [i % 7 == 0 ? 40f0 : 2f0 for i in 1:n]
+            inputs = NeighborListInputs(policy;
+                points=PointIdxPart.(1:n), p_radius=radii, p_params=params(n),
+                clines=CLineIdxPart.(1:n), c_radius=radii, c_params=params(n),
+                line_points=PointIdxPart.(1:n÷2), lp_radius=radii[1:n÷2], lp_params=params(n÷2),
+                triangle_points=PointIdxPart.(1:n÷3), tp_radius=radii[1:n÷3], tp_params=params(n÷3),
+                triangle_lines=[LineIdxPart(i, i+1) for i in 1:n÷2],
+                tl_radius=radii[1:n÷2], tl_params=params(n÷2),
+                lines=[LineIdxPart(i, i+1) for i in 1:n], l_radius=radii, l_params=params(n),
+                triangles=[TriangleIdxPart(i, i+1, i+2) for i in 1:n], t_radius=radii, t_params=params(n),
+                skin=0.25f0)
+            push!(inputs.no_collide_pairs[Int(SimplexCellLists.CollideCLine_CLine)], UInt32(1) => UInt32(2))
+            setup_neighbors_grid!(serial, pos, inputs)
+            for budget in (4, 2, 1, 3)
+                inputs.nthreads = budget
+                setup_neighbors_grid!(parallel, pos, inputs, workspace)
+                for field in (:PPNL, :PCNL, :PLNL, :PTNL, :CCNL, :CLNL, :LLNL)
+                    @test getfield(serial, field) == getfield(parallel, field)
+                end
+            end
+        end
+        @test length(workspace.workers) == min(4, Threads.nthreads(:default)) - 1
+    end
+end
