@@ -122,6 +122,21 @@ set of edges:
 - `setup_neighbors_naive!` checks every pair. It is a reference
   implementation, useful for testing.
 
+For repeated grid builds, keep one workspace per concurrent build and pass
+it as the fourth argument. The workspace adapts to changing object counts
+and grid dimensions. Recreate it if the position scalar type or policy type changes.
+
+```julia
+workspace = GridWorkspace(pos, policy)
+inputs.nthreads = 4
+setup_neighbors_grid!(nl, pos, inputs, workspace)
+```
+
+The grid builder uses up to `inputs.nthreads` workers from Julia's default
+thread pool (one by default). Large multilevel searches with the default
+policy can run in parallel. Small searches and custom policies use the
+serial path. Edge order is independent of the worker count.
+
 The last argument of `collide_forces!` is the floating-point type the forces
 are computed in. Positions can be stored in `Float64` and the forces computed
 in `Float32`: relative positions are subtracted in the position type before

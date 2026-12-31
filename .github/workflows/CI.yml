@@ -34,6 +34,8 @@ jobs:
           show-versioninfo: true
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-runtest@v1
+        env:
+          JULIA_NUM_THREADS: ${{ matrix.version == '1.13' && '4,0' || '1' }}
         with:
           coverage: false
           check_bounds: "yes"

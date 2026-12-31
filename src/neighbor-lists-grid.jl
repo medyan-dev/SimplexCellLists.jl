@@ -285,6 +285,34 @@ struct GridLevel
     values::Vector{GridEntry}
 end
 
+struct GridWorker{T, NL}
+    candidates::GridCandidates{T}
+    lists::NL
+end
+
+"""
+    GridWorkspace(pos, policy)
+
+Reusable scratch space for [`setup_neighbors_grid!`](@ref). Use the same
+position scalar type and policy type across calls. Object counts, positions
+and grid dimensions may change. Each concurrent build needs its own workspace.
+"""
+mutable struct GridWorkspace{T, NL}
+    const aabbs::Vector{GridAABB}
+    const level_of::Vector{UInt8}
+    counts::Matrix{Int}
+    const levels::Vector{GridLevel}
+    const candidates::GridCandidates{T}
+    const workers::Vector{GridWorker{T, NL}}
+end
+
+function GridWorkspace(pos, policy::CollidePolicy)
+    T = eltype(eltype(pos))
+    NL = NeighborLists{typeof(policy), pair_params_type(policy)}
+    GridWorkspace(GridAABB[], UInt8[], zeros(Int, N_COLLIDE_OBJECT_TYPES, 0),
+        GridLevel[], GridCandidates{T}(), GridWorker{T, NL}[])
+end
+
 Base.@propagate_inbounds function _grid_type_range(level::GridLevel, t::Int, cell::Int)::UnitRange{Int}
     local start = level.cell_offsets[begin + cell]
     (start + level.type_offsets[t, begin + cell] + 1):(start + level.type_offsets[t + 1, begin + cell])
@@ -304,19 +332,29 @@ end
 
 # Return the levels of the grid with each object binned into the cells it
 # touches at its level `level_of[k]`, type by type.
-function _grid_levels(aabbs, level_of, type_ranges, n_cells, n_levels::UInt8)::Vector{GridLevel}
+function _grid_levels!(levels, aabbs, level_of, type_ranges, n_cells, n_levels::UInt8)::Vector{GridLevel}
     # Each object is in a cell at most once, so the `UInt32` local type
     # offsets can't overflow
     @argcheck length(aabbs) ≤ typemax(UInt32)
-    local levels = map(0x00:(n_levels - 0x01)) do k
-        # The last cell at level 0 is `n_cells - 1`, so at level `k` it is
-        # `(n_cells - 1) >> k`
-        local n_k = ((n_cells .- 1) .>> k) .+ 1
-        GridLevel(n_k,
-            zeros(Int, prod(n_k)),
-            zeros(UInt32, N_COLLIDE_OBJECT_TYPES + 1, prod(n_k)),
-            GridEntry[],
-        )
+    # Reuse the backing arrays when the shape is unchanged. Every cell's
+    # offsets are rebuilt, and all entries in values are overwritten below.
+    while length(levels) > n_levels
+        pop!(levels)
+    end
+    for i in 1:Int(n_levels)
+        n_k = ((n_cells .- 1) .>> (i - 1)) .+ 1
+        if i <= length(levels) && levels[i].n_cells == n_k
+            fill!(levels[i].cell_offsets, 0)
+            fill!(levels[i].type_offsets, 0)
+        else
+            level = GridLevel(n_k, zeros(Int, prod(n_k)),
+                zeros(UInt32, N_COLLIDE_OBJECT_TYPES + 1, prod(n_k)), GridEntry[])
+            if i > length(levels)
+                push!(levels, level)
+            else
+                levels[i] = level
+            end
+        end
     end
     # Count the objects in each cell they touch, which is one or two cells
     # along each axis at their level. Which one is hard to predict, so this
@@ -527,10 +565,57 @@ end
 # found within each cell, and pairs at different levels from the coarser
 # object, so each pair is found once. The narrow phase pushes the edges of
 # the buffered pairs, whenever the buffer is full and once at the end.
-function _grid_pairs!(levels, counts, level_of, aabbs, type_ranges, cands, pos, policy, extra_cutoff, pair_type::GridPairType)
-    _grid_same_level_pairs!(levels, counts, cands, pos, policy, extra_cutoff, pair_type)
-    _grid_cross_level_pairs!(levels, counts, level_of, aabbs, type_ranges, cands, pos, policy, extra_cutoff, pair_type)
-    _grid_narrow_phase!(cands, pos, policy, extra_cutoff, pair_type)
+# The serial traversal visits same-level pairs first, then the coarser
+# objects of A and (for unlike types) B in index order. Partition that
+# concatenated index range so appending the results preserves edge order.
+function _grid_pairs!(levels, counts, level_of, aabbs, type_ranges, ws, pos, policy,
+        extra_cutoff, budget, lists, ::Val{field}, excl, self, a_type, b_type) where field
+    pair_type = GridPairType(getfield(lists, field), excl, self, a_type, b_type)
+    A, B = Int(first(a_type)), Int(first(b_type))
+    ra, rb = type_ranges[A], type_ranges[B]
+    (isempty(ra) || isempty(rb)) && return
+    n = length(ra) + (pair_type.self ? 0 : length(rb))
+    cands = ws.candidates
+    cands.n = 0
+    # Bound scheduling overhead on small inputs. Custom callbacks may
+    # have mutable state and retain their serial invocation order.
+    parts = policy isa DefaultCollidePolicy ? min(budget - 1, n ÷ 1024) : 0
+    if parts <= 0 || (all(iszero, @view counts[A, 2:end]) && all(iszero, @view counts[B, 2:end]))
+        _grid_same_level_pairs!(levels, counts, cands, pos, policy, extra_cutoff, pair_type)
+        _grid_cross_level_pairs!(levels, counts, level_of, aabbs, type_ranges, cands, pos, policy, extra_cutoff, pair_type)
+        _grid_narrow_phase!(cands, pos, policy, extra_cutoff, pair_type)
+        return
+    end
+
+    while length(ws.workers) < parts
+        push!(ws.workers, GridWorker(GridCandidates{eltype(eltype(pos))}(), NeighborLists(policy)))
+    end
+    @sync begin
+        for j in 1:parts
+            Threads.@spawn begin
+                worker = ws.workers[j]
+                scratch = worker.candidates
+                scratch.n = 0
+                edges = getfield(worker.lists, field)
+                empty!(edges)
+                pt = GridPairType(edges, pair_type.excl, pair_type.self, pair_type.a, pair_type.b)
+                lo, hi = div((j - 1)*n, parts), div(j*n, parts)
+                a = first(ra) + lo : min(last(ra), first(ra) + hi - 1)
+                ranges = Base.setindex(type_ranges, a, A)
+                if !pair_type.self
+                    b = first(rb) + max(0, lo - length(ra)) : first(rb) + hi - length(ra) - 1
+                    ranges = Base.setindex(ranges, b, B)
+                end
+                _grid_cross_level_pairs!(levels, counts, level_of, aabbs, ranges, scratch, pos, policy, extra_cutoff, pt)
+                _grid_narrow_phase!(scratch, pos, policy, extra_cutoff, pt)
+            end
+        end
+        _grid_same_level_pairs!(levels, counts, cands, pos, policy, extra_cutoff, pair_type)
+        _grid_narrow_phase!(cands, pos, policy, extra_cutoff, pair_type)
+    end
+    for j in 1:parts
+        append!(pair_type.nl, getfield(ws.workers[j].lists, field))
+    end
     nothing
 end
 
@@ -598,7 +683,8 @@ function _grid_size(width::SVector{3}, min_cell_width, max_cells::Int)::SVector{
 end
 
 """
-    setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs)::Nothing
+    setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs,
+        workspace::GridWorkspace = GridWorkspace(pos, inputs.policy))::Nothing
 
 Build the neighbor lists `s` using a hierarchy of uniform grids. Each object
 is stored at the finest level whose cells are wider than its padded bounding
@@ -606,11 +692,16 @@ box, so it touches at most 8 cells there. Produces the
 same set of edges as [`setup_neighbors_naive!`](@ref) and
 [`setup_neighbors_sort_sweep!`](@ref).
 
+Pass a [`GridWorkspace`](@ref) to reuse storage across builds. For the
+default policy, `inputs.nthreads` bounds the tasks sharing large multilevel
+searches. The output order is independent of the worker count.
+
 Throws an `ArgumentError` if `inputs.skin` is negative or NaN. May also throw
 an `ArgumentError` if the radius of any object that passes `filter_object` is
 negative or NaN.
 """
-function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs)::Nothing
+function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs,
+        workspace::GridWorkspace = GridWorkspace(pos, inputs.policy))::Nothing
     _argcheck_neighbor_list_input(inputs)
     @argcheck inputs.skin ≥ 0 "skin must be non-negative"
     (; policy,
@@ -630,6 +721,8 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     end
 
     PTYPE = eltype(eltype(pos))
+
+    @argcheck workspace isa GridWorkspace{PTYPE, typeof(s)}
 
     # Get simulation bounds
     # Using the bounds of `pos` instead of the padded bounding boxes is safe
@@ -701,7 +794,7 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     # Filtered objects of type `t` are `aabbs[type_ranges[t]]`
     type_counts = map(last, filtered_stats)
     type_ranges = map((stop, n) -> (stop - n + 1):stop, cumsum(type_counts), type_counts)
-    aabbs = Vector{GridAABB}(undef, n_filtered)
+    aabbs = resize!(workspace.aabbs, n_filtered)
     _grid_quantize_type!(aabbs, policy, pos, P, type_ranges[Int(CollidePoint)], skin_with_eps, min_p, scale, last_unit)
     _grid_quantize_type!(aabbs, policy, pos, C, type_ranges[Int(CollideCLine)], skin_with_eps, min_p, scale, last_unit)
     _grid_quantize_type!(aabbs, policy, pos, L, type_ranges[Int(CollideLine)], skin_with_eps, min_p, scale, last_unit)
@@ -713,30 +806,36 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     # Assign each object to the finest level whose cells are wider than its
     # box, see `_grid_level`. The coarsest possible level has one cell.
     n_levels = UInt8(1 + maximum(n -> Base.top_set_bit(n - 1), n_cells))
-    level_of = UInt8[_grid_level(aabb, n_levels) for aabb in aabbs]
+    level_of = resize!(workspace.level_of, n_filtered)
+    for i in eachindex(aabbs)
+        level_of[i] = _grid_level(aabbs[i], n_levels)
+    end
     # Number of objects of type `t` at level `k` is `counts[t, begin + k]`
-    counts = zeros(Int, N_COLLIDE_OBJECT_TYPES, n_levels)
+    if size(workspace.counts, 2) != n_levels
+        workspace.counts = Matrix{Int}(undef, N_COLLIDE_OBJECT_TYPES, n_levels)
+    end
+    counts = fill!(workspace.counts, 0)
     for t in 1:N_COLLIDE_OBJECT_TYPES, k in type_ranges[t]
         counts[t, begin + level_of[k]] += 1
     end
-    levels = _grid_levels(aabbs, level_of, type_ranges, n_cells, n_levels)
+    levels = _grid_levels!(workspace.levels, aabbs, level_of, type_ranges, n_cells, n_levels)
 
     # Each pair type, like `setup_neighbors_naive!`
     extra_cutoff = 2skin
-    cands = GridCandidates{PTYPE}()
-    args = (levels, counts, level_of, aabbs, type_ranges, cands, pos, policy, extra_cutoff)
+    budget = clamp(nthreads, 1, Threads.nthreads(:default))
+    args = (levels, counts, level_of, aabbs, type_ranges, workspace, pos, policy, extra_cutoff, budget, s)
     ncp = no_collide_pairs
-    _grid_pairs!(args..., GridPairType(s.PPNL, ncp[Int(CollidePoint_Point)], true, P, P))
-    _grid_pairs!(args..., GridPairType(s.PCNL, ncp[Int(CollidePoint_CLine)], false, P, C))
-    _grid_pairs!(args..., GridPairType(s.PLNL, ncp[Int(CollidePoint_Line)], false, P, L))
-    _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollidePoint_Triangle)], false, P, T))
-    _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollideLinePoint_Triangle)], false, LP, T))
-    _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollideTrianglePoint_Triangle)], false, TP, T))
-    _grid_pairs!(args..., GridPairType(s.CCNL, ncp[Int(CollideCLine_CLine)], true, C, C))
-    _grid_pairs!(args..., GridPairType(s.CLNL, ncp[Int(CollideCLine_Line)], false, C, L))
-    _grid_pairs!(args..., GridPairType(s.CLNL, ncp[Int(CollideCLine_TriangleLine)], false, C, TL))
-    _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideLine_Line)], true, L, L))
-    _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideLine_TriangleLine)], false, L, TL))
-    _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideTriangleLine_TriangleLine)], true, TL, TL))
+    _grid_pairs!(args..., Val(:PPNL), ncp[Int(CollidePoint_Point)], true, P, P)
+    _grid_pairs!(args..., Val(:PCNL), ncp[Int(CollidePoint_CLine)], false, P, C)
+    _grid_pairs!(args..., Val(:PLNL), ncp[Int(CollidePoint_Line)], false, P, L)
+    _grid_pairs!(args..., Val(:PTNL), ncp[Int(CollidePoint_Triangle)], false, P, T)
+    _grid_pairs!(args..., Val(:PTNL), ncp[Int(CollideLinePoint_Triangle)], false, LP, T)
+    _grid_pairs!(args..., Val(:PTNL), ncp[Int(CollideTrianglePoint_Triangle)], false, TP, T)
+    _grid_pairs!(args..., Val(:CCNL), ncp[Int(CollideCLine_CLine)], true, C, C)
+    _grid_pairs!(args..., Val(:CLNL), ncp[Int(CollideCLine_Line)], false, C, L)
+    _grid_pairs!(args..., Val(:CLNL), ncp[Int(CollideCLine_TriangleLine)], false, C, TL)
+    _grid_pairs!(args..., Val(:LLNL), ncp[Int(CollideLine_Line)], true, L, L)
+    _grid_pairs!(args..., Val(:LLNL), ncp[Int(CollideLine_TriangleLine)], false, L, TL)
+    _grid_pairs!(args..., Val(:LLNL), ncp[Int(CollideTriangleLine_TriangleLine)], true, TL, TL)
     nothing
 end
