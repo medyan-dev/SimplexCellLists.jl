@@ -106,7 +106,7 @@ get_energy(force_energy) # 0.625
 get_force(force_energy)  # [-2.5, 0.0, 0.0], [2.5, 0.0, 0.0]
 ```
 
-`NeighborListInputs` also accepts line segments (`clines`/`lines`) and
+`NeighborListInputs` also accepts line segments (`lines`) and
 triangles, `no_collide_pairs` exclusions, and a `skin` distance so lists can be
 reused across steps.
 

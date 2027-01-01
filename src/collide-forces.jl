@@ -124,7 +124,6 @@ end
 end
 
 _vertex_idxs(x::PointIdxPart) = (x.i,)
-_vertex_idxs(x::CLineIdxPart) = (x.i, x.i + UInt32(1))
 _vertex_idxs(x::LineIdxPart) = (x.i, x.j)
 _vertex_idxs(x::TriangleIdxPart) = (x.i, x.j, x.k)
 
@@ -206,7 +205,6 @@ const COLLIDE_SIMD_WIDTH = 8
 end
 
 _nvertices(::Type{PointIdxPart}) = 1
-_nvertices(::Type{CLineIdxPart}) = 2
 _nvertices(::Type{LineIdxPart}) = 2
 _nvertices(::Type{TriangleIdxPart}) = 3
 
@@ -420,11 +418,8 @@ across the chunks.
 """
 function collide_forces!(force_energy::ForceEnergy, pos, s::NeighborLists, calc_type::Type{T}; chunk=1, nthreads=1) where T
     nl_forces!(force_energy, pos, s.PPNL, s.policy, calc_type, chunk, nthreads)
-    nl_forces!(force_energy, pos, s.PCNL, s.policy, calc_type, chunk, nthreads)
     nl_forces!(force_energy, pos, s.PLNL, s.policy, calc_type, chunk, nthreads)
     nl_forces!(force_energy, pos, s.PTNL, s.policy, calc_type, chunk, nthreads)
-    nl_forces!(force_energy, pos, s.CCNL, s.policy, calc_type, chunk, nthreads)
-    nl_forces!(force_energy, pos, s.CLNL, s.policy, calc_type, chunk, nthreads)
     nl_forces!(force_energy, pos, s.LLNL, s.policy, calc_type, chunk, nthreads)
     nothing
 end

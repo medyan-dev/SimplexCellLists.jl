@@ -615,7 +615,6 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     @argcheck inputs.skin ≥ 0 "skin must be non-negative"
     (; policy,
        points, p_radius, p_params,
-       clines, c_radius, c_params,
        lines, l_radius, l_params,
        line_points, lp_radius, lp_params,
        triangles, t_radius, t_params,
@@ -647,7 +646,6 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
 
     # Objects of each type
     P = (CollidePoint, points, p_radius, p_params)
-    C = (CollideCLine, clines, c_radius, c_params)
     L = (CollideLine, lines, l_radius, l_params)
     LP = (CollideLinePoint, line_points, lp_radius, lp_params)
     T = (CollideTriangle, triangles, t_radius, t_params)
@@ -659,7 +657,6 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     # every object type.
     filtered_stats = map((
         (CollidePoint, p_radius, p_params),
-        (CollideCLine, c_radius, c_params),
         (CollideLine, l_radius, l_params),
         (CollideLinePoint, lp_radius, lp_params),
         (CollideTriangle, t_radius, t_params),
@@ -703,7 +700,6 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     type_ranges = map((stop, n) -> (stop - n + 1):stop, cumsum(type_counts), type_counts)
     aabbs = Vector{GridAABB}(undef, n_filtered)
     _grid_quantize_type!(aabbs, policy, pos, P, type_ranges[Int(CollidePoint)], skin_with_eps, min_p, scale, last_unit)
-    _grid_quantize_type!(aabbs, policy, pos, C, type_ranges[Int(CollideCLine)], skin_with_eps, min_p, scale, last_unit)
     _grid_quantize_type!(aabbs, policy, pos, L, type_ranges[Int(CollideLine)], skin_with_eps, min_p, scale, last_unit)
     _grid_quantize_type!(aabbs, policy, pos, LP, type_ranges[Int(CollideLinePoint)], skin_with_eps, min_p, scale, last_unit)
     _grid_quantize_type!(aabbs, policy, pos, T, type_ranges[Int(CollideTriangle)], skin_with_eps, min_p, scale, last_unit)
@@ -727,14 +723,10 @@ function setup_neighbors_grid!(s::NeighborLists, pos, inputs::NeighborListInputs
     args = (levels, counts, level_of, aabbs, type_ranges, cands, pos, policy, extra_cutoff)
     ncp = no_collide_pairs
     _grid_pairs!(args..., GridPairType(s.PPNL, ncp[Int(CollidePoint_Point)], true, P, P))
-    _grid_pairs!(args..., GridPairType(s.PCNL, ncp[Int(CollidePoint_CLine)], false, P, C))
     _grid_pairs!(args..., GridPairType(s.PLNL, ncp[Int(CollidePoint_Line)], false, P, L))
     _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollidePoint_Triangle)], false, P, T))
     _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollideLinePoint_Triangle)], false, LP, T))
     _grid_pairs!(args..., GridPairType(s.PTNL, ncp[Int(CollideTrianglePoint_Triangle)], false, TP, T))
-    _grid_pairs!(args..., GridPairType(s.CCNL, ncp[Int(CollideCLine_CLine)], true, C, C))
-    _grid_pairs!(args..., GridPairType(s.CLNL, ncp[Int(CollideCLine_Line)], false, C, L))
-    _grid_pairs!(args..., GridPairType(s.CLNL, ncp[Int(CollideCLine_TriangleLine)], false, C, TL))
     _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideLine_Line)], true, L, L))
     _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideLine_TriangleLine)], false, L, TL))
     _grid_pairs!(args..., GridPairType(s.LLNL, ncp[Int(CollideTriangleLine_TriangleLine)], true, TL, TL))

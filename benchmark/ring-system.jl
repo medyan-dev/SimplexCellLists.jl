@@ -10,41 +10,41 @@ function load_cylinders()
     cylinders
 end
 
-# Convert the line segments into positions and CLines,
+# Convert the line segments into positions and Lines,
 # merging neighboring end points that match.
-function load_cline_system()
+function load_line_system()
     cylinders = load_cylinders()
     pos = SimplexCellLists.Vec3{Float32}[]
-    clines = CLineIdxPart[]
+    lines = LineIdxPart[]
     for cyl in cylinders
         if isempty(pos) || last(pos) != cyl[1]
             push!(pos, cyl[1])
         end
         push!(pos, cyl[2])
-        push!(clines, CLineIdxPart(length(pos) - 1))
+        push!(lines, LineIdxPart(length(pos) - 1, length(pos)))
     end
-    pos, clines
+    pos, lines
 end
 
-pos, clines = load_cline_system()
+pos, lines = load_line_system()
 
 radius = 3.0f0
 skin = 7.0f0
 stiffness = 500.0f0
 
-# Exclude adjacent pairs: consecutive clines that share a merged point
+# Exclude adjacent pairs: consecutive lines that share a merged point
 no_collide_pairs = empty_no_collide_pairs()
-for k in 1:length(clines)-1
-    if clines[k].i + UInt32(1) == clines[k+1].i
-        push!(no_collide_pairs[Int(SimplexCellLists.CollideCLine_CLine)], UInt32(k) => UInt32(k+1))
+for k in 1:length(lines)-1
+    if lines[k].j == lines[k+1].i
+        push!(no_collide_pairs[Int(SimplexCellLists.CollideLine_Line)], UInt32(k) => UInt32(k+1))
     end
 end
 
 policy = DefaultCollidePolicy()
 inputs = NeighborListInputs(policy;
-    clines,
-    c_radius = fill(radius, length(clines)),
-    c_params = fill(DefaultObjectParams(stiffness, UInt32(1), UInt32(0)), length(clines)),
+    lines,
+    l_radius = fill(radius, length(lines)),
+    l_params = fill(DefaultObjectParams(stiffness, UInt32(1), UInt32(0)), length(lines)),
     no_collide_pairs,
     skin,
 )

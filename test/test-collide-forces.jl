@@ -35,20 +35,12 @@ function check_collide_props(a, b)
         if length(y) == 1
             PointIdxPart(idxs...)
         elseif length(idxs) == 2
-            if rand(Bool) || idxs[2] != idxs[1] + 1
-                LineIdxPart(idxs...)
-            else
-                CLineIdxPart(idxs[1])
-            end
+            LineIdxPart(idxs...)
         elseif length(idxs) == 3
             TriangleIdxPart(idxs...)
         else
             error("unsupported shape")
         end
-    end
-    # flip order if needed
-    if a_i isa LineIdxPart && b_i isa CLineIdxPart
-        a_i, b_i = b_i, a_i
     end
     k = 10f0
     dcl = sqrt(dist_sqr(SVector((a...,)), SVector((b...,))))
@@ -240,12 +232,9 @@ end
         points = [PointIdxPart(i) for i in 1:10],
         p_radius = fill(0.3f0, 10),
         p_params = fill(params, 10),
-        clines = [CLineIdxPart(i) for i in 11:2:17],
-        c_radius = fill(0.3f0, 4),
-        c_params = fill(params, 4),
-        lines = [LineIdxPart(19, 20), LineIdxPart(21, 22)],
-        l_radius = fill(0.3f0, 2),
-        l_params = fill(params, 2),
+        lines = [LineIdxPart(i, i + 1) for i in 11:2:21],
+        l_radius = fill(0.3f0, 6),
+        l_params = fill(params, 6),
         triangles = [TriangleIdxPart(23, 24, 25)],
         t_radius = [0.5f0],
         t_params = [params],
@@ -253,7 +242,7 @@ end
     nl = NeighborLists(policy)
     setup_neighbors_sort_sweep!(nl, positions, inputs)
     # every edge type participates
-    for list in (nl.PPNL, nl.PCNL, nl.PLNL, nl.PTNL, nl.CCNL, nl.CLNL, nl.LLNL)
+    for list in (nl.PPNL, nl.PLNL, nl.PTNL, nl.LLNL)
         @test !isempty(list)
     end
 
@@ -264,7 +253,7 @@ end
 
     # matches summing nl_edge_forces! over every edge
     fe_manual = ForceEnergyFloat64(length(positions))
-    for list in (nl.PPNL, nl.PCNL, nl.PLNL, nl.PTNL, nl.CCNL, nl.CLNL, nl.LLNL)
+    for list in (nl.PPNL, nl.PLNL, nl.PTNL, nl.LLNL)
         for edge in list
             nl_edge_forces!(fe_manual, positions, edge, policy, Float64)
         end
@@ -298,10 +287,9 @@ end
     @test all(iszero, get_force(fe_empty))
 end
 
-const NL_FIELDS = (:PPNL, :PCNL, :PLNL, :PTNL, :CCNL, :CLNL, :LLNL)
+const NL_FIELDS = (:PPNL, :PLNL, :PTNL, :LLNL)
 
 make_part(::Type{PointIdxPart}, v) = PointIdxPart(v[1])
-make_part(::Type{CLineIdxPart}, v) = CLineIdxPart(v[1])
 make_part(::Type{LineIdxPart}, v) = LineIdxPart(v[1], v[2])
 make_part(::Type{TriangleIdxPart}, v) = TriangleIdxPart(v[1], v[2], v[3])
 
@@ -314,9 +302,7 @@ function random_neighbor_lists(rng, policy, nbeads, nedges, make_params)
         A = fieldtype(eltype(list), :a)
         B = fieldtype(eltype(list), :b)
         for _ in 1:nedges
-            # Odd beads, so the second bead of a `CLineIdxPart` isn't used
-            # by another part.
-            v = UInt32.(2 .* randperm(rng, nbeads ÷ 2)[1:6] .- 1)
+            v = UInt32.(randperm(rng, nbeads)[1:6])
             push!(list, NeighborListEdge(make_part(A, v[1:3]), make_part(B, v[4:6]), 3*rand(rng, Float32), make_params()))
         end
     end
