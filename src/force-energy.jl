@@ -5,8 +5,8 @@ Accumulator interface for summing per-bead forces and total energy during a
 force calculation. Concrete strategies trade off precision, thread
 combinability, and whether energy is tracked at all — see
 [`ForceEnergyT`](@ref), [`ForceEnergyFixedPoint`](@ref),
-[`ForceNoEnergyFixedPoint`](@ref), [`DebugForceEnergy`](@ref), and
-[`NullForceEnergy`](@ref).
+[`ForceNoEnergyFixedPoint`](@ref), [`AtomicForceNoEnergyFixedPoint`](@ref),
+[`DebugForceEnergy`](@ref), and [`NullForceEnergy`](@ref).
 
 # Implementing a custom accumulator
 
@@ -306,32 +306,74 @@ function ForceNoEnergyFixedPoint{F_FBITS}(nbeads::Integer) where {F_FBITS}
     fill!(forces, Int64(0))
     ForceNoEnergyFixedPoint{F_FBITS}(forces)
 end
-function zero_force_energy!(force_energy::ForceNoEnergyFixedPoint)
-    fill!(force_energy.forces, Int64(0))
-    nothing
-end
-function get_nbeads(force_energy::ForceNoEnergyFixedPoint)
-    length(force_energy.forces)÷3
-end
-function add_energy!(force_energy::ForceNoEnergyFixedPoint, energy)
-    nothing
-end
-function zero_energy!(force_energy::ForceNoEnergyFixedPoint)
-    nothing
-end
 Base.@propagate_inbounds function add_bead_force!(force_energy::ForceNoEnergyFixedPoint{F_FBITS}, i::Integer, force) where {F_FBITS}
     for j in 1:3
         force_energy.forces[3(i-1) + j] += convert_to_fixed_point(force[j], F_FBITS)
     end
     nothing
 end
-Base.@propagate_inbounds function zero_bead_force!(force_energy::ForceNoEnergyFixedPoint, i::Integer)
+
+"""
+    AtomicForceNoEnergyFixedPoint{F_FBITS}(nbeads::Integer)
+    AtomicForceNoEnergyFixedPoint{F_FBITS}(forces::AbstractVector{Int64})
+
+Like [`ForceNoEnergyFixedPoint`](@ref), but [`add_bead_force!`](@ref) is
+atomic, so many threads or GPU work items can add to one accumulator at the
+same time. The sum doesn't depend on their order.
+
+`forces` holds the 3 components of each bead in turn. To use a GPU, move the
+accumulator there with `adapt(backend, force_energy)` and pass it to a kernel,
+which can call any function that takes a [`ForceEnergy`](@ref), such as
+[`nl_edge_forces!`](@ref).
+
+Only `add_bead_force!` is atomic. Outside of a kernel,
+[`zero_force_energy!`](@ref) works on GPU memory. To read the forces there, copy
+them back first with `adapt(Array, force_energy)`.
+"""
+struct AtomicForceNoEnergyFixedPoint{F_FBITS, V <: AbstractVector{Int64}} <: ForceEnergy
+    forces::V
+end
+function AtomicForceNoEnergyFixedPoint{F_FBITS}(forces::V) where {F_FBITS, V <: AbstractVector{Int64}}
+    AtomicForceNoEnergyFixedPoint{F_FBITS, V}(forces)
+end
+function AtomicForceNoEnergyFixedPoint{F_FBITS}(nbeads::Integer) where {F_FBITS}
+    AtomicForceNoEnergyFixedPoint{F_FBITS}(zeros(Int64, 3*nbeads))
+end
+function Adapt.adapt_structure(to, force_energy::AtomicForceNoEnergyFixedPoint{F_FBITS}) where {F_FBITS}
+    AtomicForceNoEnergyFixedPoint{F_FBITS}(adapt(to, force_energy.forces))
+end
+Base.@propagate_inbounds function add_bead_force!(force_energy::AtomicForceNoEnergyFixedPoint{F_FBITS}, i::Integer, force) where {F_FBITS}
+    for j in 1:3
+        # A sum needs no ordering between the adds. The default ordering puts a
+        # fence before each one on a GPU.
+        Atomix.@atomic :monotonic force_energy.forces[3(i-1) + j] += convert_to_fixed_point(force[j], F_FBITS)
+    end
+    nothing
+end
+
+# These differ only in `add_bead_force!`.
+const AnyForceNoEnergyFixedPoint{F_FBITS} = Union{ForceNoEnergyFixedPoint{F_FBITS}, AtomicForceNoEnergyFixedPoint{F_FBITS}}
+
+function zero_force_energy!(force_energy::AnyForceNoEnergyFixedPoint)
+    fill!(force_energy.forces, Int64(0))
+    nothing
+end
+function get_nbeads(force_energy::AnyForceNoEnergyFixedPoint)
+    length(force_energy.forces)÷3
+end
+function add_energy!(force_energy::AnyForceNoEnergyFixedPoint, energy)
+    nothing
+end
+function zero_energy!(force_energy::AnyForceNoEnergyFixedPoint)
+    nothing
+end
+Base.@propagate_inbounds function zero_bead_force!(force_energy::AnyForceNoEnergyFixedPoint, i::Integer)
     for j in 1:3
         force_energy.forces[3(i-1) + j] = 0
     end
     nothing
 end
-function get_force!(force_energy::ForceNoEnergyFixedPoint{F_FBITS}, force_out) where {F_FBITS}
+function get_force!(force_energy::AnyForceNoEnergyFixedPoint{F_FBITS}, force_out) where {F_FBITS}
     Base.require_one_based_indexing(force_out)
     @argcheck 3*length(force_out) == length(force_energy.forces)
     @inbounds for i in eachindex(force_out)
@@ -342,7 +384,7 @@ function get_force!(force_energy::ForceNoEnergyFixedPoint{F_FBITS}, force_out) w
     end
     nothing
 end
-Base.@propagate_inbounds function get_bead_force(force_energy::ForceNoEnergyFixedPoint{F_FBITS}, i::Integer, ::Type{F}=Float64)::SVector{3, F} where {F_FBITS, F}
+Base.@propagate_inbounds function get_bead_force(force_energy::AnyForceNoEnergyFixedPoint{F_FBITS}, i::Integer, ::Type{F}=Float64)::SVector{3, F} where {F_FBITS, F}
     base = 3*(Int(i) - 1)
     @SVector [
         convert_to_floating_point(F, force_energy.forces[base + j], F_FBITS)
@@ -350,8 +392,8 @@ Base.@propagate_inbounds function get_bead_force(force_energy::ForceNoEnergyFixe
     ]
 end
 function combine_force_energy!(
-        fe_out::ForceNoEnergyFixedPoint{F},
-        fe_in::ForceNoEnergyFixedPoint{F},
+        fe_out::AnyForceNoEnergyFixedPoint{F},
+        fe_in::AnyForceNoEnergyFixedPoint{F},
     ) where {F}
     @argcheck length(fe_out.forces) == length(fe_in.forces)
     @inbounds for i in eachindex(fe_in.forces)

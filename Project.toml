@@ -7,12 +7,16 @@ authors = ["Nathan Zimmerberg"]
 projects = ["test", "benchmark"]
 
 [deps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 ArgCheck = "dce04be8-c92d-5529-be00-80e4d2c0e197"
+Atomix = "a9b6321e-bd34-4604-b9c9-b65b8de01458"
 SIMD = "fdea26ae-647d-5447-a871-4b548cad5224"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [compat]
+Adapt = "4"
 ArgCheck = "2"
+Atomix = "1"
 SIMD = "3.8.1"
 StaticArrays = "1"
 julia = "1.12"

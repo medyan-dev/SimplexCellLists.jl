@@ -141,11 +141,14 @@ end
 # Add the forces `fx` and `fy` on the vertices of the index parts `a` and
 # `b`, and the energy `E`, to `force_energy`.
 Base.@propagate_inbounds function _add_edge_force_energy!(force_energy::ForceEnergy, a, b, E, fx, fy)
-    for (n, idx) in enumerate(_vertex_idxs(a))
-        add_bead_force!(force_energy, idx, fx[n])
+    # Loops over `enumerate` don't get unrolled in GPU kernels, which is slower.
+    ia = _vertex_idxs(a)
+    for n in 1:length(ia)
+        add_bead_force!(force_energy, ia[n], fx[n])
     end
-    for (n, idx) in enumerate(_vertex_idxs(b))
-        add_bead_force!(force_energy, idx, fy[n])
+    ib = _vertex_idxs(b)
+    for n in 1:length(ib)
+        add_bead_force!(force_energy, ib[n], fy[n])
     end
     add_energy!(force_energy, E)
 end

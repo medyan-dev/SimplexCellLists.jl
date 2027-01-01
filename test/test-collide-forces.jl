@@ -1,4 +1,5 @@
 using Test
+using KernelAbstractions
 using StaticArrays
 using Random: Xoshiro, randperm
 using Rotations: RotMatrix
@@ -351,6 +352,38 @@ end
     boxed_nl = random_neighbor_lists(rng, BoxedPolicy(), nbeads, 203, () -> BoxedPairParams([10*rand(rng, Float32)]))
     for T in (Float32, Float64)
         @test check_matches_scalar(pos, boxed_nl, T; nthreads=1) > 0
+    end
+end
+
+# A user's kernel, that adds its own forces in the same launch.
+@kernel function user_forces!(fe, @Const(pos), @Const(list), policy, @Const(pulls))
+    i = @index(Global, Linear)
+    if i <= length(list)
+        nl_edge_forces!(fe, pos, list[i], policy, Float32)
+    else
+        bead = i - length(list)
+        add_bead_force!(fe, bead, pulls[bead])
+    end
+end
+
+@testset "nl_edge_forces! in a kernel" begin
+    rng = Xoshiro(1)
+    nbeads = 50
+    policy = DefaultCollidePolicy()
+    nl = random_neighbor_lists(rng, policy, nbeads, 1000, () -> DefaultPairParams(10*rand(rng, Float32)))
+    pos = [3*rand(rng, SVector{3, Float32}) for _ in 1:nbeads]
+    pulls = [rand(rng, SVector{3, Float32}) for _ in 1:nbeads]
+    for f in NL_FIELDS
+        list = getfield(nl, f)
+        fe = AtomicForceNoEnergyFixedPoint{30}(nbeads)
+        user_forces!(CPU(), 64)(fe, pos, list, policy, pulls; ndrange=length(list) + nbeads)
+        KernelAbstractions.synchronize(CPU())
+        ref = ForceNoEnergyFixedPoint{30}(nbeads)
+        SimplexCellLists.nl_forces_scalar!(ref, pos, list, policy, Float32, 1, 1)
+        @test !all(iszero, get_force(ref))
+        foreach(i -> add_bead_force!(ref, i, pulls[i]), 1:nbeads)
+        # Not bit-exact, as the kernel's compiler can round differently.
+        @test get_force(fe) ≈ get_force(ref) rtol=1e-5
     end
 end
 nothing

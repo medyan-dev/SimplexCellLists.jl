@@ -37,3 +37,5 @@ jobs:
         with:
           coverage: false
           check_bounds: "yes"
+        env:
+          JULIA_NUM_THREADS: 4
