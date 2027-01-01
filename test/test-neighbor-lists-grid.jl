@@ -152,7 +152,14 @@ end
         end
     end
 
-    all_lists(nl) = (nl.PPNL, nl.PCNL, nl.PLNL, nl.PTNL, nl.CCNL, nl.CLNL, nl.LLNL)
+    all_lists(nl) = (nl.PPNL, nl.PLNL, nl.PTNL, nl.LLNL)
+    # About half have consecutive vertices, like the links of a chain
+    function random_lines(rng, n_pos, n)
+        map(1:n) do _
+            i = rand(rng, 1:n_pos-1)
+            LineIdxPart(i, rand(rng, Bool) ? i + 1 : rand(rng, 1:n_pos))
+        end
+    end
     # The grid builds exactly the edges of the sort and sweep build, which is
     # tested against the naive build in test-neighbor-lists.jl and is much
     # faster on large inputs. Subsets both ways plus equal lengths also rules
@@ -181,7 +188,7 @@ end
                 SVector{3, T}(p)
             end
             n = (
-                p = rand(rng, 5:300), c = rand(rng, 3:150), l = rand(rng, 3:150),
+                p = rand(rng, 5:300), l = rand(rng, 6:300),
                 lp = rand(rng, 2:80), t = rand(rng, 2:100), tl = rand(rng, 2:80), tp = rand(rng, 2:80),
             )
             radius(k) = Float32.(rand(rng, k) .* rmax .+ 1.0)
@@ -195,14 +202,10 @@ end
             no_collide_pairs = empty_no_collide_pairs()
             pair_sizes = (
                 (SimplexCellLists.CollidePoint_Point, n.p, n.p),
-                (SimplexCellLists.CollidePoint_CLine, n.p, n.c),
                 (SimplexCellLists.CollidePoint_Line, n.p, n.l),
                 (SimplexCellLists.CollidePoint_Triangle, n.p, n.t),
                 (SimplexCellLists.CollideLinePoint_Triangle, n.lp, n.t),
                 (SimplexCellLists.CollideTrianglePoint_Triangle, n.tp, n.t),
-                (SimplexCellLists.CollideCLine_CLine, n.c, n.c),
-                (SimplexCellLists.CollideCLine_Line, n.c, n.l),
-                (SimplexCellLists.CollideCLine_TriangleLine, n.c, n.tl),
                 (SimplexCellLists.CollideLine_Line, n.l, n.l),
                 (SimplexCellLists.CollideLine_TriangleLine, n.l, n.tl),
                 (SimplexCellLists.CollideTriangleLine_TriangleLine, n.tl, n.tl),
@@ -213,9 +216,7 @@ end
             inputs = NeighborListInputs(policy;
                 points = [PointIdxPart(rand(rng, 1:n_pos)) for _ in 1:n.p],
                 p_radius = radius(n.p), p_params = params(n.p),
-                clines = [CLineIdxPart(rand(rng, 1:n_pos-1)) for _ in 1:n.c],
-                c_radius = radius(n.c), c_params = params(n.c),
-                lines = [LineIdxPart(rand(rng, 1:n_pos), rand(rng, 1:n_pos)) for _ in 1:n.l],
+                lines = random_lines(rng, n_pos, n.l),
                 l_radius = radius(n.l), l_params = params(n.l),
                 line_points = [PointIdxPart(rand(rng, 1:n_pos)) for _ in 1:n.lp],
                 lp_radius = radius(n.lp), lp_params = params(n.lp),
@@ -250,14 +251,14 @@ end
     end
 
     @testset "Chains" begin
-        # Random walk chains of points, clines, and triangles, like a
+        # Random walk chains of points, lines, and triangles, like a
         # simulation, optionally excluding adjacent neighbors.
         function chain_inputs(rng, n_beads; exclude_adjacent, skin)
             L = 50
             box = (n_beads / 0.5)^(1/3)
             pos = SVector{3, Float32}[]
             points = PointIdxPart[]
-            clines = CLineIdxPart[]
+            lines = LineIdxPart[]
             triangles = TriangleIdxPart[]
             for f in 1:cld(n_beads, L)
                 p = SVector{3, Float64}(rand(rng, 3) .* box)
@@ -265,7 +266,7 @@ end
                     push!(pos, p)
                     i = length(pos)
                     push!(points, PointIdxPart(i))
-                    b < L && push!(clines, CLineIdxPart(i))
+                    b < L && push!(lines, LineIdxPart(i, i + 1))
                     b ≤ L - 2 && isodd(b) && push!(triangles, TriangleIdxPart(i, i + 1, i + 2))
                     d = randn(rng, SVector{3, Float64})
                     p += d / sqrt(sum(abs2, d))
@@ -276,14 +277,14 @@ end
                 for i in 1:length(points) - 1
                     push!(no_collide_pairs[Int(SimplexCellLists.CollidePoint_Point)], UInt32(i) => UInt32(i + 1))
                 end
-                for i in 1:length(clines) - 1
-                    push!(no_collide_pairs[Int(SimplexCellLists.CollideCLine_CLine)], UInt32(i) => UInt32(i + 1))
+                for i in 1:length(lines) - 1
+                    push!(no_collide_pairs[Int(SimplexCellLists.CollideLine_Line)], UInt32(i) => UInt32(i + 1))
                 end
             end
             object_params(k) = fill(DefaultObjectParams(1.0f0, UInt32(1), UInt32(0)), k)
             inputs = NeighborListInputs(policy;
                 points, p_radius = fill(0.5f0, length(points)), p_params = object_params(length(points)),
-                clines, c_radius = fill(0.5f0, length(clines)), c_params = object_params(length(clines)),
+                lines, l_radius = fill(0.5f0, length(lines)), l_params = object_params(length(lines)),
                 triangles, t_radius = fill(0.5f0, length(triangles)), t_params = object_params(length(triangles)),
                 no_collide_pairs, skin,
             )
@@ -407,14 +408,11 @@ end
                 points = [PointIdxPart(i) for i in 1:n],
                 p_radius = fill(1.0f0, n),
                 p_params = fill(DefaultObjectParams(1.0f0, UInt32(1), UInt32(0)), n),
-                # Lines spanning the box, a short line with a huge radius, and
-                # a random line
-                lines = [LineIdxPart(n + 1, n + 2), LineIdxPart(n + 1, n + 3), LineIdxPart(n + 3, n + 4), LineIdxPart(rand(rng, 1:n), rand(rng, 1:n))],
-                l_radius = Float32[0.1, 1, 100, 1],
-                l_params = fill(DefaultObjectParams(1.0f0, UInt32(1), UInt32(0)), 4),
-                clines = [CLineIdxPart(n + 1), CLineIdxPart(n + 3), CLineIdxPart(rand(rng, 1:n))],
-                c_radius = Float32[0.1, 0.5, 2000],
-                c_params = fill(DefaultObjectParams(1.0f0, UInt32(1), UInt32(0)), 3),
+                # Lines spanning the box, a short line with a large radius, and
+                # random lines, one with a huge radius
+                lines = [LineIdxPart(n + 1, n + 2), LineIdxPart(n + 1, n + 3), LineIdxPart(n + 3, n + 4), LineIdxPart(rand(rng, 1:n), rand(rng, 1:n)), LineIdxPart(rand(rng, 1:n), rand(rng, 1:n))],
+                l_radius = Float32[0.1, 1, 100, 1, 2000],
+                l_params = fill(DefaultObjectParams(1.0f0, UInt32(1), UInt32(0)), 5),
             )
             test_grid_matches_sweep(pos, inputs)
         end
@@ -445,7 +443,7 @@ end
             box = rand(rng, (1.0, 10.0, 100.0))
             pos = [SVector{3, Float32}(rand(rng, 3) .* box) for _ in 1:n_pos]
             n = (
-                p = rand(rng, 0:40), c = rand(rng, 0:40), l = rand(rng, 0:40), lp = rand(rng, 0:20),
+                p = rand(rng, 0:40), l = rand(rng, 0:80), lp = rand(rng, 0:20),
                 t = rand(rng, 0:30), tl = rand(rng, 0:20), tp = rand(rng, 0:20),
             )
             radius(k) = Float32.(rand(rng, (0.0, 0.1, 1.0, 5.0, 50.0), k))
@@ -457,9 +455,7 @@ end
             inputs = NeighborListInputs(test_policy;
                 points = [PointIdxPart(rand(rng, 1:n_pos)) for _ in 1:n.p],
                 p_radius = radius(n.p), p_params = params(n.p),
-                clines = [CLineIdxPart(rand(rng, 1:n_pos-1)) for _ in 1:n.c],
-                c_radius = radius(n.c), c_params = params(n.c),
-                lines = [LineIdxPart(rand(rng, 1:n_pos), rand(rng, 1:n_pos)) for _ in 1:n.l],
+                lines = random_lines(rng, n_pos, n.l),
                 l_radius = radius(n.l), l_params = params(n.l),
                 line_points = [PointIdxPart(rand(rng, 1:n_pos)) for _ in 1:n.lp],
                 lp_radius = radius(n.lp), lp_params = params(n.lp),

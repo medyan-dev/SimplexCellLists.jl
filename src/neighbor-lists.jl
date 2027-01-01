@@ -7,8 +7,8 @@ end
 Return the vertex positions of the simplex index part `x` as a static vector,
 looking each vertex up in the position collection `pos`.
 
-`x` can be a ([`PointIdxPart`](@ref), [`CLineIdxPart`](@ref),
-[`LineIdxPart`](@ref), or [`TriangleIdxPart`](@ref)).
+`x` can be a ([`PointIdxPart`](@ref), [`LineIdxPart`](@ref),
+or [`TriangleIdxPart`](@ref)).
 """
 Base.@propagate_inbounds function load_positions(pos, x::PointIdxPart)
     SA[pos[x.i]]
@@ -16,19 +16,6 @@ end
 Base.@propagate_inbounds function _load_axis_bounds(pos, x::PointIdxPart, axis::Int)
     v = pos[x.i][axis]
     (v, v)
-end
-
-struct CLineIdxPart
-    i::UInt32
-    # j = i + 1
-end
-Base.@propagate_inbounds function load_positions(pos, x::CLineIdxPart)
-    SA[pos[x.i], pos[x.i+UInt32(1)]]
-end
-Base.@propagate_inbounds function _load_axis_bounds(pos, x::CLineIdxPart, axis::Int)
-    a = pos[x.i][axis]
-    b = pos[x.i+UInt32(1)][axis]
-    (Base.FastMath.min_fast(a, b), Base.FastMath.max_fast(a, b))
 end
 
 struct LineIdxPart
@@ -61,14 +48,10 @@ end
 
 @enum CollidePairs begin
     CollidePoint_Point=1
-    CollidePoint_CLine
     CollidePoint_Line
     CollidePoint_Triangle
     CollideLinePoint_Triangle
     CollideTrianglePoint_Triangle
-    CollideCLine_CLine
-    CollideCLine_Line
-    CollideCLine_TriangleLine
     CollideLine_Line
     CollideLine_TriangleLine
     CollideTriangleLine_TriangleLine
@@ -90,7 +73,6 @@ end
 
 @enum CollideObjectTypes begin
     CollidePoint=1
-    CollideCLine
     CollideLine
     CollideLinePoint
     CollideTriangle
@@ -253,8 +235,8 @@ Input data for building neighbor lists in the collision detection system.
 in the reverse order are silently ignored:
 
 - Pairs of two different object types are ordered as named by the
-  `CollidePairs` instance, e.g. `CollidePoint_CLine` excludes
-  `point_index => cline_index`.
+  `CollidePairs` instance, e.g. `CollidePoint_Line` excludes
+  `point_index => line_index`.
 - Pairs of the same object type are ordered smaller index first, e.g.
   `CollideLine_Line` excludes `line_index_a => line_index_b` where
   `line_index_a < line_index_b`.
@@ -266,8 +248,6 @@ Base.@kwdef mutable struct NeighborListInputs{Policy <: CollidePolicy, ObjectPar
     p_radius::Vector{Float32} = Float32[]
     p_params::Vector{ObjectParams} = ObjectParams[]
 
-    clines::Vector{CLineIdxPart} = CLineIdxPart[]
-    c_radius::Vector{Float32} = Float32[]
     c_params::Vector{ObjectParams} = ObjectParams[]
 
     lines::Vector{LineIdxPart} = LineIdxPart[]
@@ -307,8 +287,8 @@ end
 A single potentially-colliding pair of simplices in a [`NeighborLists`](@ref).
 
 # Fields
-- `a::A`: index part of the first simplex, one of `PointIdxPart`, `CLineIdxPart`, or `LineIdxPart`. Triangles never initiate an interaction, so `A` is never `TriangleIdxPart`.
-- `b::B`: index part of the second simplex, one of `PointIdxPart`, `CLineIdxPart`, `LineIdxPart`, or `TriangleIdxPart`.
+- `a::A`: index part of the first simplex, either `PointIdxPart` or `LineIdxPart`. Triangles never initiate an interaction, so `A` is never `TriangleIdxPart`.
+- `b::B`: index part of the second simplex, one of `PointIdxPart`, `LineIdxPart`, or `TriangleIdxPart`.
 - `L::Float32`: the interaction distance for the pair, i.e. the sum of the two simplices' radii.
 - `params::PairParams`: the mixed pair parameters produced by the policy's `mix_params`, passed to `nl_edge_force`.
 """
@@ -366,9 +346,7 @@ end
 """
     NeighborLists{Policy, PairParams}
 
-Holds the neighbor lists for each collidable pair of simplex types. A `CLine`
-is a line segment whose two vertices are at consecutive indices, while a `Line`
-is a line segment between two arbitrary indices.
+Holds the neighbor lists for each collidable pair of simplex types.
 
 Each `*NL` field is a `Vector{NeighborListEdge{A, B, PairParams}}`, where `A` and
 `B` are the index-part types of the two simplices in the pair.
@@ -376,30 +354,21 @@ Each `*NL` field is a `Vector{NeighborListEdge{A, B, PairParams}}`, where `A` an
 # Fields
 - `policy::Policy`: the [`CollidePolicy`](@ref) controlling which pairs are collided and how pair parameters are mixed.
 - `PPNL`: point–point. Holds `CollidePoint_Point`.
-- `PCNL`: point–cline. Holds `CollidePoint_CLine`.
 - `PLNL`: point–line. Holds `CollidePoint_Line`.
 - `PTNL`: point–triangle. Holds `CollidePoint_Triangle`, `CollideLinePoint_Triangle`, and `CollideTrianglePoint_Triangle`, so the `a` of an edge may come from `points`, `line_points`, or `triangle_points`.
-- `CCNL`: cline–cline. Holds `CollideCLine_CLine`.
-- `CLNL`: cline–line. Holds `CollideCLine_Line` and `CollideCLine_TriangleLine`, so the `b` of an edge may come from `lines` or `triangle_lines`.
 - `LLNL`: line–line. Holds `CollideLine_Line`, `CollideLine_TriangleLine`, and `CollideTriangleLine_TriangleLine`, so either end of an edge may come from `lines` or `triangle_lines`.
 """
 mutable struct NeighborLists{Policy <: CollidePolicy, PairParams}
     policy::Policy
     PPNL::Vector{NeighborListEdge{PointIdxPart, PointIdxPart, PairParams}}
-    PCNL::Vector{NeighborListEdge{PointIdxPart, CLineIdxPart, PairParams}}
     PLNL::Vector{NeighborListEdge{PointIdxPart, LineIdxPart, PairParams}}
     PTNL::Vector{NeighborListEdge{PointIdxPart, TriangleIdxPart, PairParams}}
-    CCNL::Vector{NeighborListEdge{CLineIdxPart, CLineIdxPart, PairParams}}
-    CLNL::Vector{NeighborListEdge{CLineIdxPart, LineIdxPart, PairParams}}
     LLNL::Vector{NeighborListEdge{LineIdxPart, LineIdxPart, PairParams}}
 end
 function NeighborLists(policy::Policy) where {Policy <: CollidePolicy}
     PairParams = pair_params_type(policy)
     NeighborLists{Policy, PairParams}(
         policy,
-        [],
-        [],
-        [],
         [],
         [],
         [],
@@ -414,11 +383,8 @@ that would be found with zero skin.
 """
 function is_neighbor_list_subset(subset::NeighborLists, superset::NeighborLists)::Bool
     issubset(subset.PPNL, superset.PPNL) || return false
-    issubset(subset.PCNL, superset.PCNL) || return false
     issubset(subset.PLNL, superset.PLNL) || return false
     issubset(subset.PTNL, superset.PTNL) || return false
-    issubset(subset.CCNL, superset.CCNL) || return false
-    issubset(subset.CLNL, superset.CLNL) || return false
     issubset(subset.LLNL, superset.LLNL) || return false
     return true
 end
@@ -426,11 +392,8 @@ end
 function _prepare_neighbor_lists!(s::NeighborLists, inputs::NeighborListInputs)
     s.policy = inputs.policy
     empty!(s.PPNL)
-    empty!(s.PCNL)
     empty!(s.PLNL)
     empty!(s.PTNL)
-    empty!(s.CCNL)
-    empty!(s.CLNL)
     empty!(s.LLNL)
     nothing
 end
@@ -438,7 +401,6 @@ end
 function _argcheck_neighbor_list_input(inputs::NeighborListInputs)
     (; policy,
        points, p_radius, p_params,
-       clines, c_radius, c_params,
        lines, l_radius, l_params,
        line_points, lp_radius, lp_params,
        triangles, t_radius, t_params,
@@ -447,7 +409,6 @@ function _argcheck_neighbor_list_input(inputs::NeighborListInputs)
        no_collide_pairs, skin, nthreads) = inputs
     # Assert matching array lengths
     @argcheck length(points) == length(p_radius) == length(p_params)
-    @argcheck length(clines) == length(c_radius) == length(c_params)
     @argcheck length(lines) == length(l_radius) == length(l_params)
     @argcheck length(line_points) == length(lp_radius) == length(lp_params)
     @argcheck length(triangles) == length(t_radius) == length(t_params)
@@ -456,7 +417,6 @@ function _argcheck_neighbor_list_input(inputs::NeighborListInputs)
     
     # Assert no UInt32 overflow
     @argcheck length(points) < typemax(UInt32)
-    @argcheck length(clines) < typemax(UInt32)
     @argcheck length(lines) < typemax(UInt32)
     @argcheck length(line_points) < typemax(UInt32)
     @argcheck length(triangles) < typemax(UInt32)
@@ -468,7 +428,6 @@ function setup_neighbors_naive!(s::NeighborLists, pos, inputs::NeighborListInput
     _argcheck_neighbor_list_input(inputs)
     (; policy,
        points, p_radius, p_params,
-       clines, c_radius, c_params,
        lines, l_radius, l_params,
        line_points, lp_radius, lp_params,
        triangles, t_radius, t_params,
@@ -490,14 +449,10 @@ function setup_neighbors_naive!(s::NeighborLists, pos, inputs::NeighborListInput
     # Calculate Interactions
     foreach((
         (s.PPNL, no_collide_pairs[Int(CollidePoint_Point)], points, points, true, CollidePoint, CollidePoint, p_radius, p_params, p_radius, p_params),
-        (s.PCNL, no_collide_pairs[Int(CollidePoint_CLine)], points, clines, false, CollidePoint, CollideCLine, p_radius, p_params, c_radius, c_params),
         (s.PLNL, no_collide_pairs[Int(CollidePoint_Line)], points, lines, false, CollidePoint, CollideLine, p_radius, p_params, l_radius, l_params),
         (s.PTNL, no_collide_pairs[Int(CollidePoint_Triangle)], points, triangles, false, CollidePoint, CollideTriangle, p_radius, p_params, t_radius, t_params),
         (s.PTNL, no_collide_pairs[Int(CollideLinePoint_Triangle)], line_points, triangles, false, CollideLinePoint, CollideTriangle, lp_radius, lp_params, t_radius, t_params),
         (s.PTNL, no_collide_pairs[Int(CollideTrianglePoint_Triangle)], triangle_points, triangles, false, CollideTrianglePoint, CollideTriangle, tp_radius, tp_params, t_radius, t_params),
-        (s.CCNL, no_collide_pairs[Int(CollideCLine_CLine)], clines, clines, true, CollideCLine, CollideCLine, c_radius, c_params, c_radius, c_params),
-        (s.CLNL, no_collide_pairs[Int(CollideCLine_Line)], clines, lines, false, CollideCLine, CollideLine, c_radius, c_params, l_radius, l_params),
-        (s.CLNL, no_collide_pairs[Int(CollideCLine_TriangleLine)], clines, triangle_lines, false, CollideCLine, CollideTriangleLine, c_radius, c_params, tl_radius, tl_params),
         (s.LLNL, no_collide_pairs[Int(CollideLine_Line)], lines, lines, true, CollideLine, CollideLine, l_radius, l_params, l_radius, l_params),
         (s.LLNL, no_collide_pairs[Int(CollideLine_TriangleLine)], lines, triangle_lines, false, CollideLine, CollideTriangleLine, l_radius, l_params, tl_radius, tl_params),
         (s.LLNL, no_collide_pairs[Int(CollideTriangleLine_TriangleLine)], triangle_lines, triangle_lines, true, CollideTriangleLine, CollideTriangleLine, tl_radius, tl_params, tl_radius, tl_params),
@@ -536,7 +491,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
     _argcheck_neighbor_list_input(inputs)
     (; policy,
        points, p_radius, p_params,
-       clines, c_radius, c_params,
        lines, l_radius, l_params,
        line_points, lp_radius, lp_params,
        triangles, t_radius, t_params,
@@ -596,7 +550,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
     # This is to accelerate removing.
     active_objs_idx = (
         zeros(UInt32, length(p_radius)),
-        zeros(UInt32, length(c_radius)),
         zeros(UInt32, length(l_radius)),
         zeros(UInt32, length(lp_radius)),
         zeros(UInt32, length(t_radius)),
@@ -609,7 +562,7 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
     # This is what gets sorted
     sweep_base = min_p[sweep_axis]
     n_objects = (
-        length(points) + length(clines) + length(lines) + length(line_points) +
+        length(points) + length(lines) + length(line_points) +
         length(triangles) + length(triangle_lines) + length(triangle_points)
     )
     endpoints = Vector{UInt64}()
@@ -618,7 +571,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
     sizehint!(endpoints, 2 * n_objects)
     foreach((
         (CollidePoint, points, p_radius, p_params),
-        (CollideCLine, clines, c_radius, c_params),
         (CollideLine, lines, l_radius, l_params),
         (CollideLinePoint, line_points, lp_radius, lp_params),
         (CollideTriangle, triangles, t_radius, t_params),
@@ -717,7 +669,7 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
                 end
             end
             if obj_type == Int(CollidePoint)
-                let # Points interact with: Points, CLines, Lines, Triangles
+                let # Points interact with: Points, Lines, Triangles
                     local a = points[index]
                     local a_pos = load_positions(pos, a)
                     local r_a = p_radius[index]
@@ -729,11 +681,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
                         points, p_radius, p_params, CollidePoint, no_collide_pairs[Int(CollidePoint_Point)],
                         active_objs[Int(CollidePoint)], s.PPNL, >,
                     )
-                    # Point-CLine
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollidePoint, bounds1, bounds2,
-                        clines, c_radius, c_params, CollideCLine, no_collide_pairs[Int(CollidePoint_CLine)],
-                        active_objs[Int(CollideCLine)], s.PCNL, Returns(false),
-                    )
                     # Point-Line
                     _collide_active_list(index, a, a_pos, r_a, params_a, CollidePoint, bounds1, bounds2,
                         lines, l_radius, l_params, CollideLine, no_collide_pairs[Int(CollidePoint_Line)],
@@ -743,36 +690,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
                     _collide_active_list(index, a, a_pos, r_a, params_a, CollidePoint, bounds1, bounds2,
                         triangles, t_radius, t_params, CollideTriangle, no_collide_pairs[Int(CollidePoint_Triangle)],
                         active_objs[Int(CollideTriangle)], s.PTNL, Returns(false),
-                    )
-                    new_bounds1, new_bounds2 = bounds1, bounds2
-                end
-            elseif obj_type == Int(CollideCLine)
-                let # CLines interact with: CLines, Lines, TriangleLines
-                    local a = clines[index]
-                    local a_pos = load_positions(pos, a)
-                    local r_a = c_radius[index]
-                    local params_a = c_params[index]
-                    local bounds1 = quantize_bounds(_load_axis_bounds(pos, a, other_axis1), r_a, min_p[other_axis1])
-                    local bounds2 = quantize_bounds(_load_axis_bounds(pos, a, other_axis2), r_a, min_p[other_axis2])
-                    # CLine-CLine (self interaction)
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideCLine, bounds1, bounds2,
-                        clines, c_radius, c_params, CollideCLine, no_collide_pairs[Int(CollideCLine_CLine)],
-                        active_objs[Int(CollideCLine)], s.CCNL, >,
-                    )
-                    # CLine-Line
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideCLine, bounds1, bounds2,
-                        lines, l_radius, l_params, CollideLine, no_collide_pairs[Int(CollideCLine_Line)],
-                        active_objs[Int(CollideLine)], s.CLNL, Returns(false),
-                    )
-                    # CLine-TriangleLine
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideCLine, bounds1, bounds2,
-                        triangle_lines, tl_radius, tl_params, CollideTriangleLine, no_collide_pairs[Int(CollideCLine_TriangleLine)],
-                        active_objs[Int(CollideTriangleLine)], s.CLNL, Returns(false),
-                    )
-                    # Reverse: active Points check against this new CLine
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideCLine, bounds1, bounds2,
-                        points, p_radius, p_params, CollidePoint, no_collide_pairs[Int(CollidePoint_CLine)],
-                        active_objs[Int(CollidePoint)], s.PCNL, Returns(true),
                     )
                     new_bounds1, new_bounds2 = bounds1, bounds2
                 end
@@ -798,11 +715,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
                     _collide_active_list(index, a, a_pos, r_a, params_a, CollideLine, bounds1, bounds2,
                         points, p_radius, p_params, CollidePoint, no_collide_pairs[Int(CollidePoint_Line)],
                         active_objs[Int(CollidePoint)], s.PLNL, Returns(true),
-                    )
-                    # Reverse: active CLines check against this new Line
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideLine, bounds1, bounds2,
-                        clines, c_radius, c_params, CollideCLine, no_collide_pairs[Int(CollideCLine_Line)],
-                        active_objs[Int(CollideCLine)], s.CLNL, Returns(true),
                     )
                     new_bounds1, new_bounds2 = bounds1, bounds2
                 end
@@ -859,11 +771,6 @@ function setup_neighbors_sort_sweep!(s::NeighborLists, pos, inputs::NeighborList
                     _collide_active_list(index, a, a_pos, r_a, params_a, CollideTriangleLine, bounds1, bounds2,
                         triangle_lines, tl_radius, tl_params, CollideTriangleLine, no_collide_pairs[Int(CollideTriangleLine_TriangleLine)],
                         active_objs[Int(CollideTriangleLine)], s.LLNL, >,
-                    )
-                    # Reverse: active CLines check against this new TriangleLine
-                    _collide_active_list(index, a, a_pos, r_a, params_a, CollideTriangleLine, bounds1, bounds2,
-                        clines, c_radius, c_params, CollideCLine, no_collide_pairs[Int(CollideCLine_TriangleLine)],
-                        active_objs[Int(CollideCLine)], s.CLNL, Returns(true),
                     )
                     # Reverse: active Lines check against this new TriangleLine
                     _collide_active_list(index, a, a_pos, r_a, params_a, CollideTriangleLine, bounds1, bounds2,

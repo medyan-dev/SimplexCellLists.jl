@@ -17,8 +17,7 @@ using Random
 
             # Random number of each object type
             n_points = rand(5:300)
-            n_clines = rand(3:150)
-            n_lines = rand(3:150)
+            n_lines = rand(6:300)
             n_triangles = rand(2:100)
             n_line_points = rand(2:80)
             n_triangle_lines = rand(2:80)
@@ -33,14 +32,11 @@ using Random
                 p_stiffness[i] = 0.0f0
             end
 
-            clines = [CLineIdxPart(rand(1:n_pos-1)) for _ in 1:n_clines]
-            c_radius = Float32.(rand(n_clines) .* 5.0 .+ 1.0)
-            c_stiffness = Float32.(rand(n_clines) .* 10.0)
-            for i in rand(1:n_clines, rand(0:2))
-                c_stiffness[i] = 0.0f0
+            # About half have consecutive vertices, like the links of a chain
+            lines = map(1:n_lines) do _
+                i = rand(1:n_pos-1)
+                LineIdxPart(i, rand(Bool) ? i + 1 : rand(1:n_pos))
             end
-
-            lines = [LineIdxPart(rand(1:n_pos), rand(1:n_pos)) for _ in 1:n_lines]
             l_radius = Float32.(rand(n_lines) .* 5.0 .+ 1.0)
             l_stiffness = Float32.(rand(n_lines) .* 10.0)
             for i in rand(1:n_lines, rand(0:2))
@@ -73,19 +69,10 @@ using Random
                 push!(no_collide_pairs[Int(SimplexCellLists.CollidePoint_Point)], UInt32(rand(1:n_points)) => UInt32(rand(1:n_points)))
             end
             for _ in 1:rand(0:5)
-                push!(no_collide_pairs[Int(SimplexCellLists.CollidePoint_CLine)], UInt32(rand(1:n_points)) => UInt32(rand(1:n_clines)))
-            end
-            for _ in 1:rand(0:5)
                 push!(no_collide_pairs[Int(SimplexCellLists.CollidePoint_Line)], UInt32(rand(1:n_points)) => UInt32(rand(1:n_lines)))
             end
             for _ in 1:rand(0:5)
                 push!(no_collide_pairs[Int(SimplexCellLists.CollidePoint_Triangle)], UInt32(rand(1:n_points)) => UInt32(rand(1:n_triangles)))
-            end
-            for _ in 1:rand(0:5)
-                push!(no_collide_pairs[Int(SimplexCellLists.CollideCLine_CLine)], UInt32(rand(1:n_clines)) => UInt32(rand(1:n_clines)))
-            end
-            for _ in 1:rand(0:5)
-                push!(no_collide_pairs[Int(SimplexCellLists.CollideCLine_Line)], UInt32(rand(1:n_clines)) => UInt32(rand(1:n_lines)))
             end
             for _ in 1:rand(0:5)
                 push!(no_collide_pairs[Int(SimplexCellLists.CollideLine_Line)], UInt32(rand(1:n_lines)) => UInt32(rand(1:n_lines)))
@@ -93,7 +80,6 @@ using Random
 
             # Object params (default: all on layer 1, no collisions disabled)
             p_params = DefaultObjectParams.(p_stiffness, UInt32(1), UInt32(0))
-            c_params = DefaultObjectParams.(c_stiffness, UInt32(1), UInt32(0))
             l_params = DefaultObjectParams.(l_stiffness, UInt32(1), UInt32(0))
             lp_params = DefaultObjectParams.(lp_stiffness, UInt32(1), UInt32(0))
             t_params = DefaultObjectParams.(t_stiffness, UInt32(1), UInt32(0))
@@ -102,7 +88,6 @@ using Random
 
             inputs = NeighborListInputs(policy;
                 points, p_radius, p_params,
-                clines, c_radius, c_params,
                 lines, l_radius, l_params,
                 line_points, lp_radius, lp_params,
                 triangles, t_radius, t_params,
@@ -199,33 +184,33 @@ using Random
         @test length(nl4_sweep.PPNL) == 1
     end
 
-    @testset "Collision layers with CLines" begin
-        # Two CLines close together on different layers should not collide
+    @testset "Collision layers with Lines" begin
+        # Two Lines close together on different layers should not collide
         pos = [
             SVector{3, Float32}(0,0,0), SVector{3, Float32}(10,0,0),
             SVector{3, Float32}(0,1,0), SVector{3, Float32}(10,1,0),
         ]
-        clines = [CLineIdxPart(1), CLineIdxPart(3)]
-        c_radius = Float32[5.0, 5.0]
-        c_stiffness = Float32[1.0, 1.0]
+        lines = [LineIdxPart(1, 2), LineIdxPart(3, 4)]
+        l_radius = Float32[5.0, 5.0]
+        l_stiffness = Float32[1.0, 1.0]
 
         # Same layer, no blocking → collide
         inputs_same = NeighborListInputs(policy;
-            clines, c_radius,
-            c_params = DefaultObjectParams.(c_stiffness, UInt32[1, 1], UInt32[0, 0]),
+            lines, l_radius,
+            l_params = DefaultObjectParams.(l_stiffness, UInt32[1, 1], UInt32[0, 0]),
         )
         nl = NeighborLists(policy)
         setup_neighbors_naive!(nl, pos, inputs_same)
-        @test length(nl.CCNL) == 1
+        @test length(nl.LLNL) == 1
 
         # Both on layer 2, both block layer 2 → no collide
         inputs_block = NeighborListInputs(policy;
-            clines, c_radius,
-            c_params = DefaultObjectParams.(c_stiffness, UInt32[2, 2], UInt32[2, 2]),
+            lines, l_radius,
+            l_params = DefaultObjectParams.(l_stiffness, UInt32[2, 2], UInt32[2, 2]),
         )
         nl2 = NeighborLists(policy)
         setup_neighbors_naive!(nl2, pos, inputs_block)
-        @test length(nl2.CCNL) == 0
+        @test length(nl2.LLNL) == 0
     end
 
     @testset "Collision layers naive vs sweep consistency with random layers" begin
@@ -242,18 +227,18 @@ using Random
             p_layers = UInt32.(rand(1:3, n_points))
             p_ncmask = UInt32.(rand(1:3, n_points))
 
-            n_clines = rand(3:30)
-            clines = [CLineIdxPart(rand(1:n_pos-1)) for _ in 1:n_clines]
-            c_radius = Float32.(rand(n_clines) .* 5.0 .+ 1.0)
-            c_stiffness = Float32.(rand(n_clines) .* 10.0 .+ 0.1)
-            c_layers = UInt32.(rand(1:3, n_clines))
-            c_ncmask = UInt32.(rand(1:3, n_clines))
+            n_lines = rand(3:30)
+            lines = [LineIdxPart(i, i + 1) for i in rand(1:n_pos-1, n_lines)]
+            l_radius = Float32.(rand(n_lines) .* 5.0 .+ 1.0)
+            l_stiffness = Float32.(rand(n_lines) .* 10.0 .+ 0.1)
+            l_layers = UInt32.(rand(1:3, n_lines))
+            l_ncmask = UInt32.(rand(1:3, n_lines))
 
             inputs = NeighborListInputs(policy;
                 points, p_radius,
                 p_params = DefaultObjectParams.(p_stiffness, p_layers, p_ncmask),
-                clines, c_radius,
-                c_params = DefaultObjectParams.(c_stiffness, c_layers, c_ncmask),
+                lines, l_radius,
+                l_params = DefaultObjectParams.(l_stiffness, l_layers, l_ncmask),
                 skin = 0.0f0,
             )
 
@@ -335,7 +320,6 @@ using Random
             NeighborListInputs{DefaultCollidePolicy, DefaultObjectParams}:
               policy: DefaultCollidePolicy(8.0)
               points:          3
-              clines:          0
               lines:           0
               line_points:     0
               triangles:       0
@@ -354,16 +338,13 @@ using Random
             NeighborLists{DefaultCollidePolicy, DefaultPairParams} with 1 edge:
               policy: DefaultCollidePolicy(8.0)
               PPNL point–point:    1
-              PCNL point–cline:    0
               PLNL point–line:     0
               PTNL point–triangle: 0
-              CCNL cline–cline:    0
-              CLNL cline–line:     0
               LLNL line–line:      0"""
 
         # Mismatched lengths, which setup rejects, are pointed out.
-        push!(inputs.c_radius, 1.0f0)
-        @test contains(plain(inputs), "\n  clines:          0, but 1 c_radius and 0 c_params\n")
+        push!(inputs.l_radius, 1.0f0)
+        @test contains(plain(inputs), "\n  lines:           0, but 1 l_radius and 0 l_params\n")
 
         # The count column widens to fit the largest count.
         inputs = NeighborListInputs(policy;
@@ -373,7 +354,6 @@ using Random
         )
         @test contains(plain(inputs), """
               points:              0
-              clines:              0
               lines:           12345
             """)
     end

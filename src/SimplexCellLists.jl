@@ -113,20 +113,15 @@ precompile(get_energy, (ForceEnergyFixedPoint{30, 30},))
 include("neighbor-lists.jl")
 export can_collide
 export PointIdxPart
-export CLineIdxPart
 export LineIdxPart
 export TriangleIdxPart
 export load_positions
 export CollidePairs
 export CollidePoint_Point
-export CollidePoint_CLine
 export CollidePoint_Line
 export CollidePoint_Triangle
 export CollideLinePoint_Triangle
 export CollideTrianglePoint_Triangle
-export CollideCLine_CLine
-export CollideCLine_Line
-export CollideCLine_TriangleLine
 export CollideLine_Line
 export CollideLine_TriangleLine
 export CollideTriangleLine_TriangleLine
@@ -134,7 +129,6 @@ export N_COLLIDE_PAIRS
 export empty_no_collide_pairs
 export CollideObjectTypes
 export CollidePoint
-export CollideCLine
 export CollideLine
 export CollideLinePoint
 export CollideTriangle

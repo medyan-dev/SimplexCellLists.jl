@@ -40,7 +40,7 @@ for (name, sys, copies) in systems
     end
     local K = length(copies)
     println("$name: $(length(first(copies))) beads", K > 1 ? ", $K copies, edge counts are means" : "")
-    for f in (:PTNL, :CCNL, :LLNL)
+    for f in (:PTNL, :LLNL)
         isempty(getfield(first(nls), f)) && continue
         local nedges = sum(nl -> length(getfield(nl, f)), nls)
         local ninteracting = sum(((pos, nl),) -> count_interacting(pos, getfield(nl, f), sys.policy), zip(copies, nls))

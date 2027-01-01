@@ -137,7 +137,6 @@ function Base.show(io::IO, ::MIME"text/plain", inputs::NeighborListInputs)
     # object type, which must match for the inputs to be valid.
     objects = (
         ("points", "p", length(inputs.points), length(inputs.p_radius), length(inputs.p_params)),
-        ("clines", "c", length(inputs.clines), length(inputs.c_radius), length(inputs.c_params)),
         ("lines", "l", length(inputs.lines), length(inputs.l_radius), length(inputs.l_params)),
         ("line_points", "lp", length(inputs.line_points), length(inputs.lp_radius), length(inputs.lp_params)),
         ("triangles", "t", length(inputs.triangles), length(inputs.t_radius), length(inputs.t_params)),
@@ -165,11 +164,8 @@ end
 function Base.show(io::IO, ::MIME"text/plain", s::NeighborLists)
     lists = (
         ("PPNL", "point–point", length(s.PPNL)),
-        ("PCNL", "point–cline", length(s.PCNL)),
         ("PLNL", "point–line", length(s.PLNL)),
         ("PTNL", "point–triangle", length(s.PTNL)),
-        ("CCNL", "cline–cline", length(s.CCNL)),
-        ("CLNL", "cline–line", length(s.CLNL)),
         ("LLNL", "line–line", length(s.LLNL)),
     )
     summary(io, s)
