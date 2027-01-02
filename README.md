@@ -133,3 +133,20 @@ A custom policy subtypes `CollidePolicy{ObjectParams, PairParams}` with its
 own parameter types and methods for `filter_object`, `filter_pair`, and
 `mix_params`, and can define its own `nl_edge_force` methods to change the
 force law.
+
+To compute the forces on a GPU, call `nl_edge_forces!` from your own kernel,
+which can also add other forces with `add_bead_force!`:
+
+```julia
+using KernelAbstractions, Adapt
+
+@kernel function forces!(force_energy, @Const(pos), @Const(edges), policy)
+    SimplexCellLists.nl_edge_forces!(force_energy, pos, edges[@index(Global)], policy, Float32)
+end
+
+backend = CPU() # or `CUDABackend()`
+fe = adapt(backend, AtomicForceNoEnergyFixedPoint{30}(length(pos)))
+forces!(backend)(fe, adapt(backend, pos), adapt(backend, nl.PPNL), policy; ndrange=length(nl.PPNL))
+KernelAbstractions.synchronize(backend)
+get_force(adapt(Array, fe)) # [-2.5, 0.0, 0.0], [2.5, 0.0, 0.0]
+```

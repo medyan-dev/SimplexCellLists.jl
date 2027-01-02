@@ -100,12 +100,13 @@ function Base.show(io::IO, ::MIME"text/plain", fe::ForceEnergyFixedPoint)
     _show_bead_forces(io, fe, Float64, 2)
 end
 
-function Base.show(io::IO, ::MIME"text/plain", fe::ForceNoEnergyFixedPoint)
+function Base.show(io::IO, ::MIME"text/plain", fe::AnyForceNoEnergyFixedPoint)
     summary(io, fe)
     print(io, " with ")
     _print_count(io, get_nbeads(fe), "bead", "beads")
     print(io, " and no energy:")
-    _show_bead_forces(io, fe, Float64, 1)
+    # The forces can be in GPU memory.
+    _show_bead_forces(io, adapt(Array, fe), Float64, 1)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fe::DebugForceEnergy{T}) where T

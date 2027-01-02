@@ -1,7 +1,9 @@
 module SimplexCellLists
 
 using StaticArrays: StaticArrays, @SVector, SA, SVector
+using Adapt: Adapt, adapt
 using ArgCheck: @argcheck
+using Atomix: Atomix
 using SIMD: SIMD
 
 const Vec3 = SVector{3}
@@ -74,6 +76,7 @@ export ForceEnergyFloat64
 export ForceEnergyFloat32
 export ForceEnergyFixedPoint
 export ForceNoEnergyFixedPoint
+export AtomicForceNoEnergyFixedPoint
 export DebugForceEnergy
 export NullForceEnergy
 export add_bead_force!

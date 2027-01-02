@@ -1,4 +1,5 @@
 using SimplexCellLists
+using Adapt: adapt
 using Test
 using StaticArrays
 
@@ -131,9 +132,9 @@ using StaticArrays
         @test get_energy(fe) === 0.0
     end
 
-    @testset "ForceNoEnergyFixedPoint" begin
+    @testset "$FE" for FE in (ForceNoEnergyFixedPoint{30}, AtomicForceNoEnergyFixedPoint{30})
         nbeads = 3
-        fe = ForceNoEnergyFixedPoint{30}(nbeads)
+        fe = FE(nbeads)
 
         @test get_nbeads(fe) == nbeads
         for i in 1:nbeads
@@ -171,11 +172,11 @@ using StaticArrays
         end
     end
 
-    @testset "combine_force_energy! bit-exact for matching ForceNoEnergyFixedPoint" begin
+    @testset "combine_force_energy! bit-exact for matching $FE" for FE in (ForceNoEnergyFixedPoint{30}, AtomicForceNoEnergyFixedPoint{30})
         nbeads = 4
-        a = ForceNoEnergyFixedPoint{30}(nbeads)
-        b = ForceNoEnergyFixedPoint{30}(nbeads)
-        ref = ForceNoEnergyFixedPoint{30}(nbeads)
+        a = FE(nbeads)
+        b = FE(nbeads)
+        ref = FE(nbeads)
 
         contribs_a = [(1, SA[0.25, -0.5, 1.0]), (3, SA[2.0, 0.0, -1.5]), (1, SA[0.125, 0.25, 0.0])]
         contribs_b = [(2, SA[0.5, 0.5, 0.5]), (3, SA[-1.0, 1.0, 0.0]), (4, SA[0.75, -0.25, 0.125])]
@@ -193,6 +194,26 @@ using StaticArrays
 
         # Underlying Int64 storage matches bit-for-bit.
         @test a.forces == ref.forces
+    end
+
+    @testset "AtomicForceNoEnergyFixedPoint adds from many threads" begin
+        n = 100_000
+        fe = AtomicForceNoEnergyFixedPoint{30}(2)
+        Threads.@threads for i in 1:n
+            add_bead_force!(fe, 2, SA[1.0, -2.0, 0.5*i])
+        end
+        @test get_force(fe) == [SA[0.0, 0.0, 0.0], SA[1.0*n, -2.0*n, 0.25*n*(n + 1)]]
+
+        # Out-of-range index is rejected.
+        @test_throws BoundsError add_bead_force!(fe, 3, SA[1.0, 0.0, 0.0])
+    end
+
+    @testset "adapt AtomicForceNoEnergyFixedPoint" begin
+        fe = AtomicForceNoEnergyFixedPoint{20}(view(zeros(Int64, 8), 1:6))
+        add_bead_force!(fe, 1, SA[1.0, 2.0, 3.0])
+        copied = adapt(Array, fe)
+        @test copied isa AtomicForceNoEnergyFixedPoint{20}
+        @test get_force(copied) == get_force(fe) == [SA[1.0, 2.0, 3.0], SA[0.0, 0.0, 0.0]]
     end
 
     @testset "combine_force_energy! bit-exact for matching FixedPoint" begin
@@ -380,6 +401,12 @@ using StaticArrays
         add_bead_force!(nfx, 1, SA[0.5, 0.25, -1.0])
         @test plain(nfx) == """
             ForceNoEnergyFixedPoint{30} with 1 bead and no energy:
+              forces:
+                1: [0.5, 0.25, -1.0]"""
+        afx = AtomicForceNoEnergyFixedPoint{30}(1)
+        add_bead_force!(afx, 1, SA[0.5, 0.25, -1.0])
+        @test plain(afx) == """
+            AtomicForceNoEnergyFixedPoint{30, Vector{Int64}} with 1 bead and no energy:
               forces:
                 1: [0.5, 0.25, -1.0]"""
         # With one header line, one more bead fits than above.
