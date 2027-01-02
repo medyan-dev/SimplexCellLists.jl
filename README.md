@@ -9,7 +9,7 @@ It provides:
 - Cell lists for points ([`PointCellList`](src/pointcelllist.jl)), line segments ([`LineSegCellList`](src/linesegcelllist.jl)), and triangles ([`TriangleCellList`](src/trianglecelllist.jl)) with fast nearby-neighbor mapping.
 - Squared-distance functions ([`dist_sqr`, `dist_sqr_r_s_t`](src/distances.jl)) for all pairs of points, line segments, and triangles.
 - Neighbor list construction with two broad phases: a multi-level grid ([`setup_neighbors_grid!`](src/neighbor-lists-grid.jl)) and sort and sweep ([`setup_neighbors_sort_sweep!`](src/neighbor-lists.jl)).
-- Soft-sphere collide forces and energy ([`collide_forces!`](src/collide-forces.jl)) computed from the neighbor lists, and building blocks to compute the forces in your own GPU kernels.
+- Soft-sphere collide forces and energy ([`collide_forces!`](src/collide-forces.jl)) computed from the neighbor lists.
 
 This package is largely inspired by [CellListMap.jl](https://github.com/m3g/CellListMap.jl).
 
@@ -134,47 +134,19 @@ own parameter types and methods for `filter_object`, `filter_pair`, and
 `mix_params`, and can define its own `nl_edge_force` methods to change the
 force law.
 
-### Forces on a GPU
-
-To compute forces on a GPU, call `nl_edge_forces!` from your own
-[KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl)
-kernel, which can add other forces in the same launch. This example continues
-from the one above, and joins the two spheres with a spring:
+To compute the forces on a GPU, call `nl_edge_forces!` from your own kernel,
+which can also add other forces with `add_bead_force!`:
 
 ```julia
 using KernelAbstractions, Adapt
-using SimplexCellLists: nl_edge_forces!
 
-function spring_force!(force_energy, pos, (i, j, k))
-    f = k*(pos[j] - pos[i])
-    add_bead_force!(force_energy, i, f)
-    add_bead_force!(force_energy, j, -f)
+@kernel function forces!(force_energy, @Const(pos), @Const(edges), policy)
+    SimplexCellLists.nl_edge_forces!(force_energy, pos, edges[@index(Global)], policy, Float32)
 end
 
-pad(n) = cld(n, 32)*32
-
-@kernel function forces!(force_energy, @Const(pos), @Const(edges), @Const(springs), policy)
-    i = @index(Global, Linear)
-    if i <= pad(length(edges))
-        i <= length(edges) && nl_edge_forces!(force_energy, pos, edges[i], policy, Float32)
-    else
-        spring_force!(force_energy, pos, springs[i - pad(length(edges))])
-    end
-end
-
-backend = CPU() # or `CUDABackend()`, with `using CUDA`
-gpu_force_energy = adapt(backend, AtomicForceNoEnergyFixedPoint{30}(length(pos)))
-gpu_pos = adapt(backend, SVector{3, Float32}.(pos))
-gpu_edges = adapt(backend, nl.PPNL) # also PLNL, PTNL, and LLNL, if not empty
-gpu_springs = adapt(backend, [(1, 2, 3.0f0)])
-
-zero_force_energy!(gpu_force_energy)
-forces!(backend, 128)(gpu_force_energy, gpu_pos, gpu_edges, gpu_springs, policy;
-    ndrange = pad(length(gpu_edges)) + length(gpu_springs))
+backend = CPU() # or `CUDABackend()`
+fe = adapt(backend, AtomicForceNoEnergyFixedPoint{30}(length(pos)))
+forces!(backend)(fe, adapt(backend, pos), adapt(backend, nl.PPNL), policy; ndrange=length(nl.PPNL))
 KernelAbstractions.synchronize(backend)
-get_force(adapt(Array, gpu_force_energy)) # [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]
+get_force(adapt(Array, fe)) # [-2.5, 0.0, 0.0], [2.5, 0.0, 0.0]
 ```
-
-A GPU runs work items in groups, of 32 on NVIDIA, that take the same branch
-together. Padding each list to whole groups keeps them from mixing kinds of
-forces. `AtomicForceNoEnergyFixedPoint` doesn't accumulate the energy.
